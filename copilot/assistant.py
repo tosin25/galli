@@ -196,19 +196,24 @@ class OpenRouterProvider:
         messages = [{'role': 'system', 'content': SYSTEM}] + [{'role': h['role'], 'content': h['content']} for h in history]
         messages.append({'role': 'user', 'content': content})
         models = self.o.TIER.get(model, self.o.VISION)
-        steps = []
+        steps, free = [], False
         for _ in range(12):
             r = self.o.complete(self.key, models, {'messages': messages, 'tools': tools, 'max_tokens': 8000})
             choice = r['choices'][0]
             msg = choice['message']
-            models = [r.get('model') or models[0]]  # keep the model that answered for the rest of this message
+            # keep the model that answered for the rest of this message (OpenRouter reports it without ":free")
+            models = [r['galley_model']] if r.get('galley_model') else models
+            free = free or r.get('galley_free')
             calls = msg.get('tool_calls') or []
             messages.append({'role': 'assistant', 'content': msg.get('content') or '', **({'tool_calls': calls} if calls else {})})
             if not calls:
                 text = (msg.get('content') or '').strip()
                 if choice.get('finish_reason') == 'length':
                     text += '\n\n(The answer was cut off. Ask me to continue.)'
-                return {'text': text or '(no answer)', 'steps': steps}
+                out = {'text': text or '(no answer)', 'steps': steps}
+                if free:
+                    out['note'] = 'Answered by a free model (the OpenRouter balance is empty). Top up for Claude-quality answers.'
+                return out
             for c in calls:
                 name = c['function']['name']
                 try:

@@ -17,6 +17,8 @@ TIER = {
     'claude-fable-5-2': ['anthropic/claude-fable-5.2', 'anthropic/claude-opus-5.5'],
 }
 VISION = ['anthropic/claude-sonnet-5.5', 'anthropic/claude-sonnet-5']  # for one-shot jobs like the brainstorm
+# free models that can see pictures and use tools: used when the account has no balance (or for free testing)
+FREE = ['google/gemma-4-31b-it:free', 'nvidia/nemotron-3.5-super-vl:free', 'google/gemma-4-26b-a4b-it:free']
 
 
 class OpenRouterError(Exception):
@@ -55,14 +57,24 @@ def call(key, body, timeout=300):
 
 
 def complete(key, models, body, timeout=300):
-    """try the models in order; move on only when a model is missing or unavailable, not on account problems"""
-    last = None
-    for m in models:
+    """try the models in order; move on when a model is missing, busy or slow. With no balance (402) the free
+    models are used, and the answer says so."""
+    last, free = None, False
+    queue = list(models)
+    while queue:
+        m = queue.pop(0)
         try:
-            return call(key, dict(body, model=m), timeout)
+            r = call(key, dict(body, model=m), 120 if m.endswith(':free') else timeout)
+            r['galley_model'] = m
+            if free:
+                r['galley_free'] = True
+            return r
         except OpenRouterError as e:
             last = e
-            if e.code not in (400, 404, 502, 503):
+            if e.code == 402 and not free:  # no balance: switch to the free models
+                free, queue = True, [f for f in FREE if f not in queue]
+                continue
+            if e.code not in (400, 404, 408, 429, 502, 503) and 'too long' not in str(e):
                 raise
     raise last
 
@@ -87,7 +99,7 @@ def from_gemini_parts(parts):
 
 def generate_json(key, system, parts, temperature=1.0):
     r = complete(key, VISION, {'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': from_gemini_parts(parts)}],
-                               'temperature': temperature, 'max_tokens': 8000, 'response_format': {'type': 'json_object'}})
+                               'temperature': temperature, 'max_tokens': 8000})  # JSON asked for in the prompt (free models lack JSON mode)
     text = (r['choices'][0]['message'].get('content') or '').strip()
     try:
         return json.loads(text)

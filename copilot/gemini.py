@@ -39,7 +39,9 @@ def _call(method, path, key, body=None, timeout=180):
     except urllib.error.URLError as e:
         raise GeminiError('Cannot reach the Galley server.' if account else 'Cannot reach Google AI. Check the internet connection.') from e
     except (TimeoutError, OSError) as e:  # a slow answer: say so instead of crashing
-        raise GeminiError('The AI service took too long to answer. Try again.') from e
+        err = GeminiError('The AI service took too long to answer. Try again.')
+        err.code = 'timeout'
+        raise err from e
 
 
 def _http_error(e, account):
@@ -71,7 +73,10 @@ def models(key):
     names = {m['name'].split('/', 1)[1] for m in _call('GET', '/models?pageSize=200', key).get('models', [])
              if 'generateContent' in m.get('supportedGenerationMethods', [])}
     plain = [(tuple(int(x) for x in m.group(1).split('.')), n) for n in names for m in [re.fullmatch(r'gemini-(\d+(?:\.\d+)?)-flash', n)] if m]
-    order = list(dict.fromkeys([n for _, n in sorted(plain, reverse=True)] + [n for n in ('gemini-flash-latest',) if n in names]))
+    lite = [(tuple(int(x) for x in m.group(1).split('.')), n) for n in names for m in [re.fullmatch(r'gemini-(\d+(?:\.\d+)?)-flash-lite', n)] if m]
+    # the fast "lite" models last: rarely busy, a little less capable
+    order = list(dict.fromkeys([n for _, n in sorted(plain, reverse=True)] + [n for n in ('gemini-flash-latest',) if n in names]
+                               + [n for _, n in sorted(lite, reverse=True)][:2]))
     if not order:
         raise GeminiError('No usable Google AI model for this key.')
     _model_cache[key] = order
@@ -82,12 +87,12 @@ def pick_model(key):
     return models(key)[0]
 
 
-def generate(key, body, timeout=240):
-    """generateContent on the best model this key can use; a model that refuses (not open to the key, busy) is
-    skipped and the one that works is remembered. A slow answer is waited for, not retried on another model."""
+def generate(key, body, timeout=90):
+    """generateContent on the best model this key can use; a model that refuses, is busy or is too slow is
+    skipped (free models are often overloaded) and the one that works is remembered."""
     order = models(key)
     last = None
-    for n in list(order)[:5]:
+    for n in list(order)[:8]:
         try:
             r = _call('POST', '/models/%s:generateContent' % n, key, body, timeout=timeout)
             if order[0] != n:  # remember the one that works
@@ -97,9 +102,9 @@ def generate(key, body, timeout=240):
         except GeminiError as e:
             last = e
             code = getattr(e, 'code', None)
-            if code not in (400, 403, 404, 429, 503):
+            if code not in (400, 403, 404, 429, 500, 503, 'timeout'):
                 raise
-            if code == 429 and n in order:  # this model's allowance is used up (free tier: per model, per day): try it last
+            if code in (429, 503, 'timeout') and n in order:  # used up for today, or busy: try it last next time
                 order.remove(n)
                 order.append(n)
     if getattr(last, 'code', None) == 429:
