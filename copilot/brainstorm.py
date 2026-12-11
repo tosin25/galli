@@ -10,7 +10,7 @@ import os
 import re
 import time
 
-from . import bridge, drafts, gemini, paths, settings
+from . import bridge, claude, drafts, gemini, paths, settings
 
 # font families Galley may suggest; only those installed in the designer's InDesign are offered to the AI
 CANDIDATE_FONTS = ['Poppins', 'Nunito', 'Inter', 'Google Sans', 'Playfair Display', 'Georgia', 'Merriweather', 'Lora', 'Montserrat',
@@ -54,6 +54,26 @@ Answer with JSON only, in exactly this shape:
    "folio": "circle | block | plain",
    "side_tab": true or false, "running_header": true or false}
  ]}"""
+
+def _obj(props):
+    return {'type': 'object', 'properties': props, 'required': list(props), 'additionalProperties': False}
+
+
+_S, _N, _B = {'type': 'string'}, {'type': 'number'}, {'type': 'boolean'}
+_E = lambda *v: {'type': 'string', 'enum': list(v)}  # noqa: E731
+# the same shape as in SYSTEM, enforced by the API when Claude answers (structured outputs)
+SCHEMA = _obj({
+    'questions': {'type': 'array', 'items': _S},
+    'designs': {'type': 'array', 'items': _obj({
+        'name': _S, 'why': _S, 'trim': _obj({'width': _N, 'height': _N}),
+        'heading_font': _S, 'body_font': _S, 'body_size': _N, 'h2_size': _N, 'opener_title_size': _N,
+        'palette': _obj({k: _S for k in ('primary', 'secondary', 'accent', 'ink', 'primary_tint', 'secondary_tint', 'note')}),
+        'opener': _E('banner', 'band', 'minimal'), 'h2': _E('band', 'rule', 'number_rule'),
+        'example': _E('shaded', 'outlined', 'sidebar'), 'example_head': _E('pill', 'band', 'label'),
+        'exercise': _E('shaded', 'open', 'sidebar'), 'exercise_head': _E('pill', 'band', 'ruled'),
+        'note': _E('shaded', 'sidebar'), 'folio': _E('circle', 'block', 'plain'),
+        'side_tab': _B, 'running_header': _B})},
+})
 
 TRIMS_OK = (140, 297)
 
@@ -149,9 +169,9 @@ def manuscript_brief(content_path):
 
 def run(ref_paths):
     """pins + current manuscript -> 3 specs saved as style/idea-1..3 -> drafts started. Returns the designs."""
-    okey, key = settings.get('openrouter_api_key'), settings.get('gemini_api_key')
-    if not (okey or key):
-        return {'error': 'Add an AI key in Settings first (OpenRouter or Google).'}
+    ckey, okey, key = claude.key(), settings.get('openrouter_api_key'), settings.get('gemini_api_key')
+    if not (ckey or okey or key):
+        return {'error': 'Add an AI key in Settings first.'}
     content = os.path.join(paths.WORK, 'content.json')
     if not os.path.exists(content):
         return {'error': 'Choose a manuscript first.'}
@@ -165,14 +185,22 @@ def run(ref_paths):
     t0 = time.time()
     from . import openrouter
     answer, reasons = None, []
-    for kind, k in (('or', okey), ('g', key)):  # Claude through OpenRouter first, then Google
+    tier = settings.get('model', 'galley')
+    cmodel = 'claude-fable-5-2' if tier == 'galley-pro' else 'claude-opus-5-5'
+    for kind, k in (('claude', ckey), ('or', okey), ('g', key)):  # Claude first, then Claude through OpenRouter, then Google
         if not k:
             continue
         try:
-            answer = openrouter.generate_json(k, SYSTEM, parts) if kind == 'or' else gemini.generate_json(key, SYSTEM, parts)
+            if kind == 'claude':
+                answer = claude.generate_json(SYSTEM, parts, SCHEMA, model=cmodel, effort='high')
+            elif kind == 'or':
+                answer = openrouter.generate_json(k, SYSTEM, parts)
+            else:
+                answer = gemini.generate_json(key, SYSTEM, parts)
             break
-        except (openrouter.OpenRouterError, gemini.GeminiError) as e:
-            reasons.append(str(e))
+        except Exception as e:  # noqa: BLE001 - every service's error becomes a reason; the next key is tried
+            from .assistant import _explain
+            reasons.append(_explain({'claude': 'Claude', 'or': 'OpenRouter', 'g': 'Google AI'}[kind], e)[0])
     if answer is None:
         return {'error': '; '.join(reasons)}
     designs = (answer.get('designs') or [])[:3]
@@ -190,4 +218,5 @@ def run(ref_paths):
     started = drafts.start(ids)
     return {'ok': not started.get('error'), 'error': started.get('error'), 'seconds': round(time.time() - t0, 1),
             'questions': answer.get('questions') or [],
+            'note': ('Designed with the backup AI: ' + '; '.join(reasons)) if reasons else '',
             'designs': [{'id': i, 'name': d.get('name'), 'why': d.get('why')} for i, d in zip(ids, designs)]}

@@ -61,6 +61,8 @@ def get(path, q):
         return 200, st
     if path == 'drafts':
         return 200, drafts.state()
+    if path == 'drafts/pick':
+        return 200, drafts.pick_state()
     if path == 'state':
         return 200, {'content': _content_summary(), 'board': _board(), 'settings': settings.public(), 'models': assistant.public_models(),
                      'version': paths.version(), 'frozen': paths.FROZEN}
@@ -107,6 +109,8 @@ def post(path, q, body, filename):
             return (400 if r.get('error') else 200), r
         if path == 'images/place':
             return 200, images.place(data.get('ids'))
+        if path == 'drafts/pick':
+            return 200, drafts.pick(data.get('id', ''))
         if path == 'drafts/open':
             return 200, drafts.open_draft(data.get('id', ''))
         if path == 'apply_all':
@@ -165,6 +169,11 @@ def post(path, q, body, filename):
                 vals['gemini_api_key'] = data['gemini_key'].strip() or None
             if 'openrouter_key' in data:
                 vals['openrouter_api_key'] = data['openrouter_key'].strip() or None
+            if 'daily_limit' in data:
+                try:
+                    vals['daily_limit_usd'] = max(0.0, float(data['daily_limit']))
+                except (TypeError, ValueError):
+                    pass
             for k in ('model', 'pin_on_top'):
                 if k in data:
                     vals[k] = data[k]

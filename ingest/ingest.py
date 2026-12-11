@@ -52,6 +52,61 @@ BULLET_RX = re.compile(r'^\s*[•\-*●]\s+(.*)$')
 CHAPTER_RX = re.compile(r'^(Chapter|Unit|Module|Lesson)\s+(\w+)\s*[:.\-–]?\s*(.*)$', re.I)
 
 
+
+def _on(el):
+    """a w:b / w:sz style toggle: present and not switched off"""
+    return el is not None and el.get(W + 'val', 'true').lower() not in ('0', 'false', 'off')
+
+
+def run_look(p):
+    """(all text bold, biggest size in pt or 0) of one paragraph, from its runs' direct formatting"""
+    bold, size, any_text = True, 0.0, False
+    for r in p.iter(W + 'r'):
+        txt = ''.join(x.text or '' for x in r.iter(W + 't')).strip()
+        if not txt:
+            continue
+        any_text = True
+        rpr = r.find(W + 'rPr')
+        if rpr is None or not _on(rpr.find(W + 'b')):
+            bold = False
+        sz = rpr.find(W + 'sz') if rpr is not None else None
+        if sz is not None:
+            try:
+                size = max(size, int(sz.get(W + 'val')) / 2.0)
+            except (TypeError, ValueError):
+                pass
+    return bold and any_text, size
+
+
+def guess_headings(items, report):
+    """manuscripts typed without heading styles: short bold or bigger lines become headings.
+    Only used when no paragraph has a Heading 2/3 style (styles always win). Marks items with 'guess': 'h2'|'h3'."""
+    paras = [it for it in items if it['k'] == 'p']
+    if any(re.match(r'heading [2-9]', it['style']) for it in paras):
+        return
+    sizes = sorted(it['size'] for it in paras if it['size'])
+    body = sizes[len(sizes) // 2] if sizes else 0.0
+    cands = []
+    for it in paras:
+        t = it['text']
+        if it['numbered'] or re.match(r'heading|title', it['style']) or len(t) > 70 or len(t.split()) > 10:
+            continue
+        if re.search(r'[.,;:?!=]$', t) or BULLET_RX.match(t) or LABEL_RX.match(t):
+            continue
+        if EXAMPLE_RX.match(t) or EXERCISE_RX.match(t) or NOTE_RX.match(t) or STEP_RX.match(t) or CHAPTER_RX.match(t) or PART_RX.match(t):
+            continue
+        bigger = body and it['size'] >= body + 2
+        if it['bold'] or bigger:
+            it['bigger'] = bool(bigger)
+            cands.append(it)
+    if not cands:
+        return
+    top = max(it['size'] for it in cands)
+    for it in cands:
+        it['guess'] = 'h2' if (it['size'] == top or not top) else 'h3'
+        report.append('heading guessed from %s: %r -> %s' % ('size' if it['size'] > body else 'bold', it['text'], it['guess']))
+
+
 def img_size(data):
     """pixel width/height of a PNG or JPEG"""
     if data[:8] == b'\x89PNG\r\n\x1a\n':
@@ -136,8 +191,10 @@ class Ingest:
                 items.append(self._image(blip.get(R + 'embed'), el))
             t = text_of(el)
             if t:
+                bold, size = run_look(el)
                 items.append({'k': 'p', 'style': style, 'text': t, 'numbered': lkind != 'none',
-                              'label': '' if lkind == 'bullet' else label, 'lkind': lkind, 'level': level})
+                              'label': '' if lkind == 'bullet' else label, 'lkind': lkind, 'level': level,
+                              'bold': bold, 'size': size})
             dg = paragraph_diagram(el)
             if dg:
                 items.append({'k': 'diagram', 'd': dg})
@@ -160,6 +217,7 @@ class Ingest:
     # ---- pass 2: structure
     def build(self):
         items = self.raw()
+        guess_headings(items, self.report)
         meta = {'book': '', 'chapter_no': '', 'chapter_title': '', 'objectives_intro': '', 'objectives': [], 'part_no': '', 'part_title': ''}
         blocks = []
         box = None  # open example / exercise being filled
@@ -275,6 +333,12 @@ class Ingest:
                 else:
                     meta['book'] = meta['book'] or t
                     self.report.append('book/running head from first line: %r' % t)
+                continue
+
+            # headings guessed from bold / bigger type (manuscripts without heading styles)
+            if it.get('guess') and (box is None or it.get('bigger')):  # inside a box only a bigger line ends it
+                close()
+                blocks.append({'type': it['guess'], 'text': t})
                 continue
 
             # column sums: a Th / H / T / U heading row

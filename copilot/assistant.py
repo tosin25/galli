@@ -9,7 +9,7 @@ import json
 import mimetypes
 import os
 
-from . import bridge, mapping, paths, settings
+from . import bridge, claude, mapping, paths, settings
 
 # What designers see is Galley's own tiers; which model runs behind each tier is an internal detail
 # (change it here without touching the app). 'model' is never sent to the UI.
@@ -25,7 +25,8 @@ def public_models():
     """the tier list for the UI, without the underlying model names"""
     return [{k: v for k, v in m.items() if k != 'model'} for m in MODELS]
 
-FALLBACK_MODELS = {'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2'}  # models with server-side refusal fallback
+# thinking depth per model for chat: page fixes are short tool tasks; Galley Pro thinks harder
+EFFORT = {'claude-opus-5-5': 'medium', 'claude-sonnet-5-5': 'medium', 'claude-fable-5-2': 'high'}
 
 SYSTEM = """You are Galley, a layout copilot for book designers working in Adobe InDesign. You work on the document the \
 designer has open, through tools. The designer is a professional: be brief, concrete and practical.
@@ -137,21 +138,18 @@ class AnthropicProvider:
     """Claude through the official Anthropic SDK; manual tool loop so every tool call is visible to the designer."""
 
     def __init__(self, api_key):
-        import anthropic
-        self.anthropic = anthropic
-        self.client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
+        self.client = claude.client(api_key)
 
     def chat(self, model, history, user_content, on_tool):
         messages = list(history) + [{'role': 'user', 'content': user_content}]
         steps = []
+        # the instructions and tools never change, so they are cached (cheaper and faster after the first message);
+        # the top-level cache_control also caches the conversation so far, which matters inside a long tool loop
+        system = [{'type': 'text', 'text': SYSTEM, 'cache_control': {'type': 'ephemeral'}}]
         for _ in range(12):  # tool rounds per message
-            kwargs = dict(model=model, max_tokens=16000, system=SYSTEM, tools=TOOLS, messages=messages,
-                          output_config={'effort': 'medium' if 'haiku' not in model else 'low'})
-            # refusal fallback: let the API retry on a suitable model instead of stopping (Claude 5.x models)
-            if model in FALLBACK_MODELS:
-                resp = self.client.beta.messages.create(betas=['server-side-fallback-2026-07-01'], fallbacks='default', **kwargs)
-            else:
-                resp = self.client.beta.messages.create(**kwargs)
+            resp = claude.create(self.client, model, max_tokens=16000, system=system, tools=TOOLS, messages=messages,
+                                 cache_control={'type': 'ephemeral'},
+                                 output_config={'effort': EFFORT.get(model, 'medium')})
             if resp.stop_reason == 'refusal':
                 return {'text': 'The model declined this request. Try rephrasing it.', 'steps': steps}
             content = [b for b in resp.content if b.type != 'fallback']
@@ -347,6 +345,10 @@ def _explain(name, e):
     if isinstance(e, (gemini.GeminiError, openrouter.OpenRouterError)):
         return str(e), getattr(e, 'code', None) in (400, 401, 402, 403, 429, 503) or 'too long' in str(e)
     if isinstance(e, bridge.InDesignNotRunning):
+        return str(e), False
+    if isinstance(e, claude.LimitReached):
+        return str(e), True
+    if isinstance(e, ValueError):
         return str(e), False
     try:
         a = __import__('anthropic')

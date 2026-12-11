@@ -139,3 +139,53 @@ def open_draft(style_id):
     return bridge.js("var f = File(%s); if (!f.exists) return __j({ok:false, error:'file missing'}); var d = app.open(f); "
                      "try { app.activeWindow.activePage = d.pages[0]; } catch (e) {} return __j({ok:true, name: d.name});"
                      % json.dumps(meta['indd'].replace('\\', '/')))
+
+
+CHAPTERS = os.path.join(paths.OUT, 'chapters')
+full_job = {'running': False, 'step': '', 'error': '', 'result': None, 'started': 0, 'id': ''}
+
+
+def pick(style_id):
+    """the designer picked a draft: build the WHOLE chapter in that design (drafts only hold the opening pages),
+    leave it open in InDesign and report back. Runs in the background; the copilot polls pick_state()."""
+    style_id = os.path.basename(style_id)
+    if not spec_path(style_id):
+        return {'error': 'That design is gone. Make the drafts again.'}
+    content = os.path.join(paths.WORK, 'content.json')
+    if not os.path.exists(content):
+        return {'error': 'Choose a manuscript first.'}
+    if full_job['running'] or job['running']:
+        return {'error': 'InDesign is still busy with the last build. Wait for it to finish.'}
+    name = _spec_meta(style_id)['name']
+
+    def work():
+        with _lock:
+            full_job.update(running=True, step='Laying out the whole chapter in %s' % name, error='', result=None,
+                            started=time.time(), id=style_id)
+            d = os.path.join(CHAPTERS, style_id)
+            try:
+                shutil.rmtree(d, ignore_errors=True)
+                os.makedirs(d)
+                doc = style_id + '_chapter.indd'
+                # only Galley's own document of this name is closed; never the designer's other documents
+                bridge.js("var n = %s; for (var i = app.documents.length - 1; i >= 0; i--) if (app.documents[i].name == n) app.documents[i].close(SaveOptions.NO); return __j({});"
+                          % json.dumps(doc))
+                r = bridge.run_file(os.path.join(paths.RES, 'indesign', 'build_chapter.jsx'),
+                                    {'galley_content': content, 'galley_style': spec_path(style_id),
+                                     'galley_art': os.path.join(paths.RES, 'art'), 'galley_out': d})
+                if r.strip() != 'OK':
+                    raise RuntimeError(r)
+                res = bridge.js("var d = app.activeDocument; try { app.activeWindow.activePage = d.pages[0]; } catch (e) {} "
+                                "return __j({name: d.name, pages: d.pages.length});")
+                if not isinstance(res, dict) or res.get('error'):
+                    raise RuntimeError(str(res))
+                full_job['result'] = dict(res, design=name, seconds=round(time.time() - full_job['started']))
+            except Exception as e:  # noqa: BLE001 - shown to the designer as the reason
+                full_job['error'] = str(e)[:400]
+            full_job.update(running=False, step='')
+    threading.Thread(target=work, daemon=True).start()
+    return {'ok': True, 'building': True, 'name': name}
+
+
+def pick_state():
+    return dict(full_job)

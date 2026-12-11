@@ -39,4 +39,10 @@ def public():
             'key_hint': ('…' + k[-4:]) if k else ('from environment' if os.environ.get('ANTHROPIC_API_KEY') else ''),
             'pin_on_top': s.get('pin_on_top', True),
             'has_gemini': bool(s.get('gemini_api_key')), 'gemini_hint': ('…' + s['gemini_api_key'][-4:]) if s.get('gemini_api_key') else '',
-            'has_openrouter': bool(s.get('openrouter_api_key')), 'openrouter_hint': ('…' + s['openrouter_api_key'][-4:]) if s.get('openrouter_api_key') else ''}
+            'has_openrouter': bool(s.get('openrouter_api_key')), 'openrouter_hint': ('…' + s['openrouter_api_key'][-4:]) if s.get('openrouter_api_key') else '',
+            **_spend()}
+
+
+def _spend():
+    from . import claude  # claude imports settings, so import here
+    return {'daily_limit': claude.limit(), 'spent_today': claude.spent_today()}
