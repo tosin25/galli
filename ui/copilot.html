@@ -306,7 +306,7 @@ async function makeConcepts() {
   if (r.error) { say('bot err', r.error, { text: true }); if (/key|billing/i.test(r.error)) $('#settings').classList.add('on'); return; }
   say('bot', `<div>Three directions: ${r.names.map(n => '<b>' + esc(n) + '</b>').join(', ')}. Drawing them now…</div>` +
     (r.note ? `<div class="muted small" style="margin-top:4px">${esc(r.note)}</div>` : ''));
-  const w2 = working('Drawing 3 concepts… about a minute or two.');
+  const w2 = working('Drawing 3 concepts… about 3–5 minutes.');
   const t = setInterval(async () => {
     const s = await api('concepts');
     if (s.job.running) { w2.innerHTML = `<span class="spin"></span>${esc(s.job.step || 'Painting')}…`; return; }

@@ -1,7 +1,7 @@
 {
   "name": "galley",
   "productName": "Galley",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Galley: a layout copilot that sits beside InDesign. Manuscript in, book out.",
   "author": "Galley",
   "license": "UNLICENSED",
@@ -9,7 +9,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "engine": "cd .. && python -m PyInstaller packaging/galley-engine.spec --noconfirm --distpath dist --workpath build",
+    "engine": "cd .. && python -m PyInstaller packaging/galley-engine.spec --clean --noconfirm --distpath dist --workpath build",
     "dist": "electron-builder --publish never",
     "release": "electron-builder --publish always"
   },
