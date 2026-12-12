@@ -8,7 +8,7 @@ import re
 import sys
 import time
 
-from . import assistant, brainstorm, bridge, drafts, images, mapping, paths, settings
+from . import assistant, brainstorm, bridge, concepts, drafts, images, mapping, paths, settings
 
 sys.path.insert(0, os.path.join(paths.RES, 'ingest'))
 import ingest  # noqa: E402
@@ -63,6 +63,8 @@ def get(path, q):
         return 200, drafts.state()
     if path == 'drafts/pick':
         return 200, drafts.pick_state()
+    if path == 'concepts':
+        return 200, concepts.state()
     if path == 'state':
         return 200, {'content': _content_summary(), 'board': _board(), 'settings': settings.public(), 'models': assistant.public_models(),
                      'version': paths.version(), 'frozen': paths.FROZEN}
@@ -96,8 +98,23 @@ def post(path, q, body, filename):
         if path == 'drafts':
             r = drafts.start(data.get('styles') or ['bright', 'classic', 'modern'])
             return (400 if r.get('error') else 200), r
+        if path == 'concepts':
+            refs = [os.path.join(BOARD, os.path.basename(n)) for n in data.get('refs', []) if os.path.isfile(os.path.join(BOARD, os.path.basename(n)))]
+            r = concepts.start(refs)
+            return (400 if r.get('error') else 200), r
+        if path.startswith('concepts/'):
+            act, cid = path[9:], data.get('id', '')
+            r = {'choose': lambda: concepts.choose(cid), 'edit': lambda: concepts.edit(cid, data.get('text', '')),
+                 'undo': lambda: concepts.step(cid, -1), 'redo': lambda: concepts.step(cid, 1),
+                 'approve': lambda: concepts.approve(cid), 'score': lambda: concepts.score(data.get('text', '')),
+                 'improve': lambda: concepts.improve(cid, data.get('text', ''))}.get(act, lambda: {'error': 'unknown'})()
+            return (400 if r.get('error') else 200), r
         if path == 'brainstorm':
             refs = [os.path.join(BOARD, os.path.basename(n)) for n in data.get('refs', []) if os.path.isfile(os.path.join(BOARD, os.path.basename(n)))]
+            if data.get('concept'):  # designs built from the approved concept: it goes first, the pins after it
+                st = concepts.approve(data['concept'])
+                if st.get('approved_file'):
+                    refs = [st['approved_file']] + refs
             r = brainstorm.run(refs)
             return (400 if r.get('error') and not r.get('designs') else 200), r
         if path == 'images/plan':

@@ -9,7 +9,7 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, '..'))  # noqa: F821 - SPECPATH is
 DATA_DIRS = ['ui', 'style', 'art', 'samples', 'indesign', 'ingest']
 datas = [(os.path.join(ROOT, d), d) for d in DATA_DIRS] + [(os.path.join(ROOT, 'VERSION'), '.')]
 
-hidden = ['ingest', 'docx_parts', 'xml.etree.ElementTree', 'xml.sax.saxutils', 'zipfile', 'struct', 'anthropic']
+hidden = ['ingest', 'docx_parts', 'xml.etree.ElementTree', 'xml.sax.saxutils', 'zipfile', 'struct', 'anthropic', 'PIL.Image']
 if sys.platform == 'win32':
     hidden += ['pythoncom', 'pywintypes', 'win32com', 'win32com.client']
 
@@ -18,7 +18,7 @@ a = Analysis(  # noqa: F821
     pathex=[ROOT, os.path.join(ROOT, 'ingest')],
     datas=datas,
     hiddenimports=hidden,
-    excludes=['tkinter', 'matplotlib', 'numpy', 'PIL', 'pytest'],
+    excludes=['tkinter', 'matplotlib', 'numpy', 'pytest'],  # PIL is needed: concepts convert pins (GIF etc.) to JPEG
     noarchive=False,
 )
 pyz = PYZ(a.pure)  # noqa: F821

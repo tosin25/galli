@@ -58,6 +58,18 @@
   .draft { border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: var(--bg); }
   .draft .pages { display: flex; gap: 5px; overflow-x: auto; margin: 6px 0; }
   .draft .pages img { height: 118px; border-radius: 2px; border: 1px solid var(--line); background: #fff; cursor: zoom-in; }
+  .ws { white-space: normal; }
+  .concepts { display: grid; gap: 10px; }
+  .concept { border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: var(--bg); }
+  .concept img, .cedit img.big { width: 100%; border-radius: 4px; border: 1px solid var(--line); background: #fff; cursor: zoom-in; display: block; }
+  .swatches { display: flex; gap: 3px; margin: 4px 0; } .swatches i { width: 14px; height: 14px; border-radius: 3px; display: block; border: 1px solid var(--line); }
+  .ideas { display: flex; gap: 5px; flex-wrap: wrap; margin: 6px 0; }
+  .ideas button { background: var(--panel); color: var(--ink); border-color: var(--line); font-weight: 400; border-radius: 14px; padding: 3px 9px; font-size: 11.5px; text-align: left; }
+  .ideas button:hover { background: var(--hover); }
+  .cedit textarea { width: 100%; height: 54px; resize: vertical; }
+  .meter { height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 5px 0 2px; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--err); transition: width .2s, background .2s; }
+  .meter.okay i { background: var(--warn); } .meter.clear i { background: var(--ok); }
   .issue { display: flex; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); cursor: pointer; font-size: 12.5px; }
   .issue b { min-width: 30px; font-weight: 600; color: var(--soft); }
   .sev { width: 3px; border-radius: 2px; flex: none; } .sev.e { background: var(--err); } .sev.w { background: var(--warn); }
@@ -189,6 +201,7 @@ setInterval(() => { if (!document.hidden) poll(); }, 2500);
 function renderSuggest() {
   const c = STATE.content, ideas = [];
   if (!c) ideas.push(['Add a manuscript', () => $('#fDocx').click()]);
+  if (c && picked.size) ideas.push(['3 concepts from my pins', makeConcepts]);
   if (c && picked.size) ideas.push(['Brainstorm 3 designs from my pins', brainstorm]);
   if (c && !picked.size) ideas.push(['Add reference pins', () => $('#fPins').click()]);
   if (c) ideas.push(['Drafts in built-in looks', () => makeDrafts(['bright', 'classic', 'modern'])]);
@@ -208,7 +221,7 @@ async function setManuscript(promise) {
   say('bot', `<div class="card"><h4>${c.meta.chapter_no ? 'Chapter ' + esc(c.meta.chapter_no) + ' · ' : ''}${esc(c.meta.chapter_title)}</h4>
     <div class="muted small">${esc(c.meta.source || '')}</div>
     <div class="chipline" style="margin-top:6px">${Object.entries(c.counts).map(([k, v]) => `<span class="chip">${v} ${esc(k)}</span>`).join('')}</div></div>
-    <div style="margin-top:6px">Got it. ${picked.size ? 'I can brainstorm 3 designs from your pins now.' : 'Add a few reference pins and I’ll brainstorm 3 designs, or try the built-in looks.'}</div>`);
+    <div style="margin-top:6px">Got it. ${picked.size ? 'I can paint 3 concepts from your pins now.' : 'Add a few reference pins and I’ll brainstorm 3 designs, or try the built-in looks.'}</div>`);
   renderSuggest();
 }
 async function addPins(files) {
@@ -227,10 +240,11 @@ function showPins() {
 }
 
 // ---------- brainstorm and drafts
-async function brainstorm() {
-  say('user', 'Brainstorm 3 designs from my pins', { text: true });
+async function brainstorm(concept) {
+  if (typeof concept !== 'string') concept = '';
+  say('user', concept ? 'Make InDesign drafts from the approved concept' : 'Brainstorm 3 designs from my pins', { text: true });
   const w = working('Looking at your pins and the manuscript…');
-  const r = await api('brainstorm', { refs: [...picked] }).catch(e => ({ error: String(e) }));
+  const r = await api('brainstorm', { refs: [...picked], concept }).catch(e => ({ error: String(e) }));
   done(w);
   if (r.error && !r.designs) { say('bot err', r.error, { text: true }); if (/key/i.test(r.error)) $('#settings').classList.add('on'); return; }
   say('bot', (r.questions && r.questions.length ? `<div class="muted">${r.questions.map(esc).join(' ')}</div>` : '') +
@@ -280,6 +294,101 @@ async function openDraft(id, btn) {
     else say('bot err', j.error || 'The build stopped. Try again.', { text: true });
     poll();
   }, 3000);
+}
+
+// ---------- concepts: 3 painted page concepts from the pins, pick one, refine it by chat, approve
+let CONCEPT = '';
+async function makeConcepts() {
+  say('user', '3 concepts from my pins', { text: true });
+  const w = working('Studying your pins and the chapter…');
+  const r = await api('concepts', { refs: [...picked] }).catch(e => ({ error: String(e) }));
+  done(w);
+  if (r.error) { say('bot err', r.error, { text: true }); if (/key|billing/i.test(r.error)) $('#settings').classList.add('on'); return; }
+  say('bot', `<div>Three directions: ${r.names.map(n => '<b>' + esc(n) + '</b>').join(', ')}. Painting them now…</div>` +
+    (r.note ? `<div class="muted small" style="margin-top:4px">${esc(r.note)}</div>` : ''));
+  const w2 = working('Painting 3 concepts… about a minute.');
+  const t = setInterval(async () => {
+    const s = await api('concepts');
+    if (s.job.running) { w2.innerHTML = `<span class="spin"></span>${esc(s.job.step || 'Painting')}…`; return; }
+    clearInterval(t); done(w2); showConcepts(s);
+  }, 2500);
+}
+function zoomable(root) { root.querySelectorAll('img[data-zoom]').forEach(i => i.onclick = () => { $('#lb img').src = i.src; $('#lb').classList.add('on'); }); }
+function showConcepts(s) {
+  if (s.job.error) say('bot err', s.job.error, { text: true });
+  const ok = s.concepts.filter(c => c.image);
+  if (!ok.length) return;
+  const body = say('bot', `<div class="ws"><div>Here are ${ok.length} concepts. Tap one to see it large, then choose one to refine.</div>
+    <div class="concepts" style="margin-top:8px">${s.concepts.map((c, i) => `<div class="concept">
+      <div class="row"><b style="flex:1">${i + 1}. ${esc(c.name)}</b></div>
+      <div class="swatches">${c.palette.map(h => `<i style="background:${esc(h)}"></i>`).join('')}</div>
+      <div class="small">${esc(c.big_idea)}</div>
+      <div class="muted small" style="margin:3px 0 6px">From your pins: ${esc(c.from_pins)}</div>
+      ${c.image ? `<img data-zoom src="${c.image}" alt="concept ${i + 1}">` : `<div class="bad small">${esc(c.error || 'No picture came back.')}</div>`}
+      ${c.image ? `<div class="row" style="margin-top:6px"><button data-choose="${esc(c.id)}">Choose this one</button></div>` : ''}
+    </div>`).join('')}</div></div>`);
+  zoomable(body);
+  body.querySelectorAll('[data-choose]').forEach(b => b.onclick = async () => { const r = await api('concepts/choose', { id: b.dataset.choose }); showEditor(r, b.dataset.choose); });
+}
+function showEditor(s, id, note) {
+  const c = s.concepts.find(x => x.id === id); if (!c) return;
+  CONCEPT = id;
+  const pins = [...picked].slice(0, 3).map((_, i) => `More like pin ${i + 1}`);
+  const ideas = [...c.edit_ideas, ...pins, 'Less busy, more white space', 'Bolder, brighter colours'];
+  const body = say('bot', `<div class="card cedit"><h4>${esc(c.name)} · version ${c.version} of ${c.versions}</h4>
+    ${c.last_prompt && c.version > 1 ? `<div class="muted small">Last change: “${esc(c.last_prompt)}”</div>` : ''}
+    <img class="big" data-zoom src="${c.image}" alt="concept" style="margin:6px 0">
+    <div class="row"><button class="quiet" data-undo ${c.version <= 1 ? 'disabled' : ''}>↶ Undo</button><button class="quiet" data-redo ${c.version >= c.versions ? 'disabled' : ''}>Redo ↷</button>
+      <span style="flex:1"></span><button data-approve>Approve this concept</button></div>
+    <div class="muted small" style="margin-top:8px">Tap an idea, or write your own change (you can also type it in the chat box below):</div>
+    <div class="ideas">${ideas.map(t => `<button data-idea="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+    <textarea placeholder="e.g. Make the title hand-lettered in yellow with a thick dark outline"></textarea>
+    <div class="meter"><i></i></div>
+    <div class="row small"><span data-label class="muted">Prompt score</span><span style="flex:1"></span>
+      <button class="quiet" data-improve>✨ Improve my prompt</button><button data-go>Make the change</button></div>
+    <div class="muted small" data-tips style="margin-top:3px"></div>
+    ${note ? `<div class="muted small" style="margin-top:4px">${esc(note)}</div>` : ''}</div>`);
+  zoomable(body);
+  const ta = body.querySelector('textarea'), meter = body.querySelector('.meter'), label = body.querySelector('[data-label]'), tips = body.querySelector('[data-tips]');
+  let tmr;
+  const rate = () => { clearTimeout(tmr); tmr = setTimeout(async () => {
+    if (!ta.value.trim()) { meter.className = 'meter'; meter.firstChild.style.width = '0'; label.textContent = 'Prompt score'; tips.textContent = ''; return; }
+    const r = await api('concepts/score', { text: ta.value });
+    meter.className = 'meter ' + (r.score >= 70 ? 'clear' : r.score >= 40 ? 'okay' : '');
+    meter.firstChild.style.width = r.score + '%';
+    label.innerHTML = `Prompt score: <b>${r.score}</b> · ${esc(r.label)}`;
+    tips.textContent = r.tips.join(' ');
+  }, 250); };
+  ta.oninput = rate;
+  body.querySelectorAll('[data-idea]').forEach(b => b.onclick = () => { ta.value = b.dataset.idea; rate(); ta.focus(); });
+  body.querySelector('[data-improve]').onclick = async e => {
+    if (!ta.value.trim()) { ta.focus(); return; }
+    e.target.disabled = true; e.target.textContent = 'Improving…';
+    const r = await api('concepts/improve', { id, text: ta.value }).catch(x => ({ error: String(x) }));
+    e.target.disabled = false; e.target.textContent = '✨ Improve my prompt';
+    if (r.error) { tips.textContent = r.error; return; }
+    ta.value = r.prompt; rate();
+  };
+  body.querySelector('[data-go]').onclick = () => { if (ta.value.trim()) conceptEdit(id, ta.value.trim()); };
+  ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); body.querySelector('[data-go]').click(); } };
+  body.querySelector('[data-undo]').onclick = async () => showEditor(await api('concepts/undo', { id }), id);
+  body.querySelector('[data-redo]').onclick = async () => showEditor(await api('concepts/redo', { id }), id);
+  body.querySelector('[data-approve]').onclick = async () => {
+    const r = await api('concepts/approve', { id });
+    if (r.error) { say('bot err', r.error, { text: true }); return; }
+    CONCEPT = '';
+    const b2 = say('bot', `<div class="ws"><div><b>${esc(c.name)}</b> is approved. Next, Galley lays the chapter out in InDesign in this direction.</div>
+      <div class="muted small" style="margin-top:4px">For now InDesign gets a close match from Galley’s design builder; the full concept-to-InDesign build is the next step we’re making.</div>
+      <div class="row" style="margin-top:6px"><button data-build>Make InDesign drafts from it</button></div></div>`);
+    b2.querySelector('[data-build]').onclick = () => brainstorm(id);
+  };
+}
+async function conceptEdit(id, text) {
+  const w = working('Repainting the concept… about 20–40 seconds.');
+  const r = await api('concepts/edit', { id, text }).catch(e => ({ error: String(e) }));
+  done(w);
+  if (r.error) { say('bot err', r.error, { text: true }); return; }
+  showEditor(r, id);
 }
 
 // ---------- pictures: find the slots in the manuscript, generate, place
@@ -369,6 +478,8 @@ async function send(text) {
   if (pick && DRAFTS[pick[1] - 1]) { say('user', text, { text: true }); return openDraft(DRAFTS[pick[1] - 1].id); }
   if (/^check( (this|the) (document|doc|book))?\.?$/.test(low)) return check();
   if (/^(pictures|images|illustrations)\b/.test(low) && STATE.content) return pictures();
+  if (/^(concepts?|3 concepts|paint)/.test(low) && STATE.content && picked.size) return makeConcepts();
+  if (CONCEPT && !/^(check|pictures|brainstorm)/.test(low)) { say('user', text, { text: true }); return conceptEdit(CONCEPT, text); }
   if (/^(brainstorm|ideas|3 ideas|design ideas)/.test(low) && STATE.content && picked.size) return brainstorm();
   say('user', text, { text: true });
   const w = working('Thinking…');
