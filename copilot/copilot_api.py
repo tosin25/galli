@@ -107,7 +107,8 @@ def post(path, q, body, filename):
             r = {'choose': lambda: concepts.choose(cid), 'edit': lambda: concepts.edit(cid, data.get('text', '')),
                  'undo': lambda: concepts.step(cid, -1), 'redo': lambda: concepts.step(cid, 1),
                  'approve': lambda: concepts.approve(cid), 'score': lambda: concepts.score(data.get('text', '')),
-                 'improve': lambda: concepts.improve(cid, data.get('text', ''))}.get(act, lambda: {'error': 'unknown'})()
+                 'improve': lambda: concepts.improve(cid, data.get('text', '')),
+                 'indesign': lambda: concepts.to_indesign(cid)}.get(act, lambda: {'error': 'unknown'})()
             return (400 if r.get('error') else 200), r
         if path == 'brainstorm':
             refs = [os.path.join(BOARD, os.path.basename(n)) for n in data.get('refs', []) if os.path.isfile(os.path.join(BOARD, os.path.basename(n)))]

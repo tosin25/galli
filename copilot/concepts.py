@@ -131,7 +131,7 @@ def _public(data):
                     'image': ('/work/concepts/%s/%s?t=%d' % (c['id'], os.path.basename(v['file']), int(v['at']))) if v else '',
                     'version': c['current'] + 1, 'versions': len(c['versions']), 'last_prompt': v['prompt'] if v else ''})
     return {'concepts': out, 'chosen': data.get('chosen', ''), 'approved': data.get('approved', ''),
-            'note': data.get('note', ''), 'job': dict(job)}
+            'note': data.get('note', ''), 'job': dict(job), 'indd': dict(indd)}
 
 
 def state():
@@ -167,9 +167,11 @@ EVERYWHERE:
 - Background: a soft page colour plus 1-2 large decorative shapes (waves, blobs, a colour block, a path).
 - TEXT MUST FIT: a line's width is about (characters x 0.55 x font-size). Keep every line inside its box and page;
   split long text into several <text> lines (body 16-19 px, line spacing 1.4). Never let text cross a shape edge.
-- Fonts: common ones only, e.g. "Arial Rounded MT Bold, Arial Black, sans-serif", "Segoe UI Black, sans-serif",
-  "Georgia, serif", "Trebuchet MS, sans-serif", "Comic Sans MS, cursive".
-- No <script>, <foreignObject>, external images, links or CSS @import. <defs> for gradients/patterns is fine.
+- Fonts: use ONLY the installed font families listed in the request, written exactly as listed, with numeric
+  font-weight (400, 600, 700, 800, 900) from that family's weights. Never use any other font.
+- No <script>, <foreignObject>, external images, links, CSS @import, <pattern>, <mask> or <filter>: draw every
+  texture (grids, dots, stripes) as real shapes (keep textures under 60 elements), and shadows as solid offset shapes
+  with an opacity attribute. Simple <linearGradient>s are fine.
 - 250-600 elements. Nothing outside the viewBox.
 
 Answer with the SVG code only: start with <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 990"> and end with
@@ -198,7 +200,31 @@ def _brief_text(c):
                                                           c['type_feel'], c['layout'], c['motifs'], c['avoid']))
 
 
-def _draw(parts, out_path):
+SAFE_FONTS = {'Segoe UI': ['Regular', 'Bold', 'Black'], 'Arial': ['Regular', 'Bold'], 'Georgia': ['Regular', 'Bold'],
+              'Trebuchet MS': ['Regular', 'Bold']}
+
+
+def fonts_text(fonts):
+    """the installed families and their weights, for the drawing request (so the concept and InDesign match)"""
+    W = {'Regular': 400, 'Medium': 500, 'SemiBold': 600, 'Bold': 700, 'ExtraBold': 800, 'Black': 900, 'Heavy': 900}
+    out = []
+    for fam, styles in (fonts or SAFE_FONTS).items():
+        ws = sorted(set(W[s] for s in styles if s in W))
+        if ws:
+            out.append('%s (%s)' % (fam, ', '.join(str(w) for w in ws)))
+    return 'Installed fonts you may use (family (weights)): ' + '; '.join(out)
+
+
+def _fonts():
+    from . import bridge, brainstorm
+    try:
+        return (brainstorm.installed_fonts() or SAFE_FONTS) if bridge.running() else SAFE_FONTS
+    except Exception:  # noqa: BLE001
+        return SAFE_FONTS
+
+
+def _draw(parts, out_path, fonts=None):
+    parts = parts + [{'text': fonts_text(fonts)}]
     svg = clean_svg(ai.ask_svg(DRAW_SYSTEM, parts))
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, 'w', encoding='utf-8') as f:
@@ -277,7 +303,8 @@ def start(ref_paths, mode='draw'):
         return {'error': 'The AI wrote no concepts. Try again, or with other pins.'}
     import shutil
     shutil.rmtree(DIR, ignore_errors=True)
-    data = {'concepts': [], 'pins': ref_paths[:6], 'note': note, 'chosen': '', 'approved': '', 'mode': mode}
+    data = {'concepts': [], 'pins': ref_paths[:6], 'note': note, 'chosen': '', 'approved': '', 'mode': mode,
+            'fonts': _fonts() if mode == 'draw' else {}}
     for n, b in enumerate(briefs, 1):
         pal = [p for p in (b.get('palette') or []) if re.match(r'^#[0-9a-fA-F]{6}$', str(p))][:6]
         data['concepts'].append({'id': 'concept-%d' % n, 'name': (b.get('name') or 'Concept %d' % n)[:40],
@@ -293,7 +320,7 @@ def start(ref_paths, mode='draw'):
             if mode == 'paint':
                 _paint(key, model, pins, _concept_prompt(c, words), out)
             else:
-                _draw(labelled[:6] + [{'text': _brief_text(c) + '\n\nThe chapter (use these real words):\n' + words}], out)
+                _draw(labelled[:6] + [{'text': _brief_text(c) + '\n\nThe chapter (use these real words):\n' + words}], out, data['fonts'])
             c['versions'].append({'file': out, 'prompt': 'first concept', 'at': time.time()})
             c['current'] = 0
         except (gemini.GeminiError, ai.NoAnswer, ValueError) as e:
@@ -348,7 +375,7 @@ def edit(cid, instruction):
                               % (_brief_text(c), code, instruction)})
         out = os.path.join(DIR, cid, 'v%d.svg' % (len(c['versions']) + 1))
         try:
-            _draw(parts, out)
+            _draw(parts, out, data.get('fonts'))
         except (ai.NoAnswer, ValueError) as e:
             return {'error': str(e)}
         return _add_version(data, c, out, instruction)
@@ -409,6 +436,47 @@ def approve(cid):
     r = _public(data)
     r['approved_file'] = c['versions'][c['current']]['file']
     return r
+
+
+# ---------- the approved concept, exactly, in InDesign ----------
+
+indd = {'running': False, 'error': '', 'result': None, 'started': 0}
+
+
+def to_indesign(cid):
+    """rebuild the concept's current version as native InDesign objects, in the background"""
+    from . import bridge, svg2indd
+    data = _load()
+    c = next((x for x in data['concepts'] if x['id'] == cid and x['current'] >= 0), None)
+    if not c:
+        return {'error': 'That concept has no picture yet.'}
+    src = c['versions'][c['current']]['file']
+    if not src.endswith('.svg'):
+        return {'error': 'Only drawn concepts can be rebuilt exactly in InDesign. Make the concepts again (drawn).'}
+    if not bridge.running():
+        return {'error': 'Open InDesign first, then try again.'}
+    if indd['running']:
+        return {'error': 'Galley is already building it in InDesign.'}
+    name = re.sub(r'[^A-Za-z0-9]+', '-', c['name']).strip('-') + '_v%d' % (c['current'] + 1)
+
+    def work():
+        indd.update(running=True, error='', result=None, started=time.time())
+        try:
+            r = svg2indd.build(src, name)
+            if r.get('error'):
+                indd['error'] = r['error']
+            else:
+                r['seconds'] = round(time.time() - indd['started'])
+                if not os.path.exists(r['jpg']):  # InDesign may number a spread export
+                    alt = [f for f in os.listdir(os.path.dirname(r['jpg'])) if f.startswith(name) and f.endswith('.jpg')]
+                    r['jpg'] = os.path.join(os.path.dirname(r['jpg']), sorted(alt)[0]) if alt else ''
+                r['jpg_url'] = ('/out/concepts/%s?t=%d' % (os.path.basename(r['jpg']), int(time.time()))) if r['jpg'] else ''
+                indd['result'] = r
+        except Exception as e:  # noqa: BLE001 - shown to the designer
+            indd['error'] = 'InDesign build failed: %s' % e
+        indd['running'] = False
+    threading.Thread(target=work, daemon=True).start()
+    return {'ok': True}
 
 
 # ---------- prompt help ----------

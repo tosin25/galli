@@ -377,11 +377,28 @@ function showEditor(s, id, note) {
     const r = await api('concepts/approve', { id });
     if (r.error) { say('bot err', r.error, { text: true }); return; }
     CONCEPT = '';
-    const b2 = say('bot', `<div class="ws"><div><b>${esc(c.name)}</b> is approved. Next, Galley lays the chapter out in InDesign in this direction.</div>
-      <div class="muted small" style="margin-top:4px">For now InDesign gets a close match from Galley’s design builder; the full concept-to-InDesign build is the next step we’re making.</div>
-      <div class="row" style="margin-top:6px"><button data-build>Make InDesign drafts from it</button></div></div>`);
-    b2.querySelector('[data-build]').onclick = () => brainstorm(id);
+    const b2 = say('bot', `<div class="ws"><div><b>${esc(c.name)}</b> is approved. Galley can now build this exact spread in InDesign: every shape and every line of text as editable InDesign objects.</div>
+      <div class="row" style="margin-top:6px"><button data-build>Build it in InDesign</button></div></div>`);
+    b2.querySelector('[data-build]').onclick = () => conceptToInDesign(id);
   };
+}
+async function conceptToInDesign(id) {
+  say('user', 'Build it in InDesign', { text: true });
+  const r = await api('concepts/indesign', { id }).catch(e => ({ error: String(e) }));
+  if (r.error) { say('bot err', r.error, { text: true }); return; }
+  const w = working('Building the spread in InDesign…'), t0 = Date.now();
+  const t = setInterval(async () => {
+    const s = await api('concepts');
+    if (s.indd.running) { w.innerHTML = `<span class="spin"></span>Building the spread in InDesign… ${Math.round((Date.now() - t0) / 1000)}s`; return; }
+    clearInterval(t); done(w);
+    if (s.indd.error) { say('bot err', s.indd.error, { text: true }); return; }
+    const x = s.indd.result;
+    const body = say('bot', `<div class="ws"><div>Done in ${x.seconds}s: ${x.shapes} shapes and ${x.texts} text frames, all editable. It’s open in InDesign.</div>
+      ${x.jpg_url ? `<img data-zoom src="${x.jpg_url}" alt="InDesign spread" style="width:100%;margin-top:6px;border:1px solid var(--line);border-radius:4px;cursor:zoom-in">` : ''}
+      ${x.fonts_missing.length ? `<div class="muted small" style="margin-top:4px">Not installed, so a similar font was used: ${esc(x.fonts_missing.join(', '))}.</div>` : ''}
+      ${x.failed ? `<div class="muted small">${x.failed} item(s) could not be drawn.</div>` : ''}</div>`);
+    zoomable(body);
+  }, 2000);
 }
 async function conceptEdit(id, text) {
   const w = working('Redrawing the concept… up to a minute.');
