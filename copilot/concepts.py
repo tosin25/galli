@@ -141,22 +141,39 @@ def state():
 # ---------- drawing (any text AI: the concept is an SVG page spread, so the words are real and the shapes are vectors) ----------
 
 SVG_SCHEMA = _obj({'svg': _S})
-DRAW_SYSTEM = """You are a top children's book designer who draws page layouts as SVG code. Draw ONE concept as a flat,
-front-on two-page spread: viewBox="0 0 1400 990", left page (x 0-700) is the chapter opener, right page (x 700-1400) is a
-content page. Thin gutter line at x=700.
+DRAW_SYSTEM = """You are an award-winning children's book designer and illustrator. You draw page layouts as SVG
+code, at the level of a published, beautifully designed school book: bold, playful, illustrated and clear.
 
-Make it look designed by a talented human, not a template:
-- Follow the brief's big idea, colours, lettering and motifs; take style from the reference pins (images given).
-- Build rich vector artwork: colour-block panels, curves and waves, cloud or badge shapes behind headings, ribbons, stickers,
-  stars, simple flowers or leaves, dotted lines, layered shapes, shadows made of offset shapes. Use <path> curves freely.
-- Real words from the chapter (given) as large, readable headings; body text as real short lines (font-size 15-18).
-  Picture spots as rounded frames with a soft fill and a tiny label (e.g. "kid"), arranged as a designed grid or row.
-- Fonts: font-family lists of common fonts only, e.g. "Arial Rounded MT Bold, Arial Black, Segoe UI Black, sans-serif",
-  "Georgia, serif", "Trebuchet MS, sans-serif", "Comic Sans MS, cursive". Use text-anchor and keep text inside its page.
-- No <script>, no <foreignObject>, no external images or links, no CSS @import. Use <defs> for gradients/patterns if useful.
-- Size: aim for 120-300 elements. Nothing outside the viewBox.
+Draw ONE concept as a flat, front-on two-page spread: viewBox="0 0 1400 990". Left page (x 0-700) = the chapter OPENER,
+right page (x 700-1400) = a CONTENT page. Page margins 50 px. A thin gutter at x=700.
 
-Answer with JSON only: {"svg": "<svg xmlns=\\"http://www.w3.org/2000/svg\\" viewBox=\\"0 0 1400 990\\">...</svg>"}"""
+THE OPENER (left page) is a hero page, not a form:
+- A big display title (90-140 px, heavy font, maybe two colours, an outline or a shadow made of an offset copy).
+- A LARGE illustration that fills at least 40% of the page, drawn from many shapes (30+ elements): a scene that shows
+  the chapter's topic (e.g. senses: a child's face with big eyes and ears, a flower, a bell, an ice cream, a hand;
+  numbers: building blocks, a number train). Flat vector style: circles, ellipses, rounded rects, curved <path>s,
+  2-3 tones per object, simple faces. Make it charming.
+- At most ~40 words of text: chapter number, title, one short intro line.
+
+THE CONTENT PAGE (right page):
+- One clear heading, then the chapter's real content laid out in a DESIGNED way: at most 3 boxes on the page, each a
+  different shape (a cloud, a tab card, a ribbon banner, a sticker, a speech bubble) - never a stack of identical boxes.
+- 2-3 smaller spot illustrations (10+ elements each) next to the content they belong to.
+- Picture-word lists become a grid of picture cards: each card has a small drawn picture and its word below.
+- Leave breathing space; use asymmetry and overlap (a sticker over a corner, a ribbon across a card).
+
+EVERYWHERE:
+- Follow the brief's big idea, colours, lettering and motifs; take style from the reference pins.
+- Background: a soft page colour plus 1-2 large decorative shapes (waves, blobs, a colour block, a path).
+- TEXT MUST FIT: a line's width is about (characters x 0.55 x font-size). Keep every line inside its box and page;
+  split long text into several <text> lines (body 16-19 px, line spacing 1.4). Never let text cross a shape edge.
+- Fonts: common ones only, e.g. "Arial Rounded MT Bold, Arial Black, sans-serif", "Segoe UI Black, sans-serif",
+  "Georgia, serif", "Trebuchet MS, sans-serif", "Comic Sans MS, cursive".
+- No <script>, <foreignObject>, external images, links or CSS @import. <defs> for gradients/patterns is fine.
+- 250-600 elements. Nothing outside the viewBox.
+
+Answer with the SVG code only: start with <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 990"> and end with
+</svg>. No explanations, no markdown."""
 
 
 def clean_svg(svg):
@@ -182,8 +199,7 @@ def _brief_text(c):
 
 
 def _draw(parts, out_path):
-    answer, _ = ai.ask_json(DRAW_SYSTEM, parts, SVG_SCHEMA, effort='medium')
-    svg = clean_svg(answer.get('svg'))
+    svg = clean_svg(ai.ask_svg(DRAW_SYSTEM, parts))
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, 'w', encoding='utf-8') as f:
         f.write(svg)

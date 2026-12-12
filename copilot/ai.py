@@ -9,6 +9,30 @@ class NoAnswer(Exception):
     pass
 
 
+def ask_svg(system, parts):
+    """SVG code from the first AI that can draw it well: Claude (main key), then DeepSeek"""
+    from . import deepseek
+    from .assistant import _explain
+    schema = {'type': 'object', 'properties': {'svg': {'type': 'string'}}, 'required': ['svg'], 'additionalProperties': False}
+    tier = settings.get('model', 'galley')
+    cmodel = 'claude-fable-5-2' if tier == 'galley-pro' else 'claude-opus-5-5'
+    chain = [('Claude', claude.key(), lambda k: claude.generate_json(system, parts, schema, model=cmodel, effort='medium')['svg']),
+             ('DeepSeek', settings.get('deepseek_api_key'), lambda k: deepseek.generate_text(k, system, parts))]
+    reasons = []
+    for name, key, run in chain:
+        if not key:
+            continue
+        for attempt in range(2):  # a long drawing can be cut off once: try again before moving on
+            try:
+                return run(key)
+            except Exception as e:  # noqa: BLE001
+                msg = _explain(name, e)[0]
+                if attempt == 1 or 'cut off' not in msg:
+                    reasons.append(msg)
+                    break
+    raise NoAnswer('; '.join(reasons) if reasons else 'Drawing concepts needs the main AI key or a DeepSeek key (Settings).')
+
+
 def ask_json(system, parts, schema=None, effort='high'):
     from . import deepseek, gemini, openrouter
     from .assistant import _explain

@@ -94,6 +94,22 @@ def from_gemini_parts(parts):
     return out
 
 
+def generate_text(key, system, parts, max_tokens=32000, effort='low'):
+    """one long plain-text answer (e.g. SVG code); a cut-off answer raises"""
+    body = {'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': from_gemini_parts(parts)}],
+            'reasoning_effort': effort, 'max_tokens': max_tokens}
+    try:
+        r = complete(key, VISION, body, timeout=600)
+    except DeepSeekError as e:
+        if e.code != 400:
+            raise
+        body['max_tokens'] = 16000  # in case this model allows less
+        r = complete(key, VISION, body, timeout=600)
+    if r['choices'][0].get('finish_reason') == 'length':
+        raise DeepSeekError('The DeepSeek answer was cut off. Try again.')
+    return (r['choices'][0]['message'].get('content') or '').strip()
+
+
 def generate_json(key, system, parts):
     """one request that must answer with JSON (JSON mode; the prompt says 'JSON' and shows the shape)"""
     body = {'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': from_gemini_parts(parts)}],
