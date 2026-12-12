@@ -167,7 +167,7 @@ def manuscript_brief(content_path):
                ', '.join('%d %s' % (v, k) for k, v in counts.items()), '; '.join(heads), sample))
 
 
-def run(ref_paths):
+def run(ref_paths, concept_svg=None):
     """pins + current manuscript -> 3 specs saved as style/idea-1..3 -> drafts started. Returns the designs."""
     ckey, okey, key = claude.key(), settings.get('openrouter_api_key'), settings.get('gemini_api_key')
     dkey = settings.get('deepseek_api_key')
@@ -176,12 +176,15 @@ def run(ref_paths):
     content = os.path.join(paths.WORK, 'content.json')
     if not os.path.exists(content):
         return {'error': 'Choose a manuscript first.'}
-    if not ref_paths:
+    if not ref_paths and not concept_svg:
         return {'error': 'Select a few reference pins first.'}
     fonts = installed_fonts()
     if not fonts:
         return {'error': 'Could not read the fonts installed in InDesign. Is InDesign open?'}
     parts = [gemini.image_part(p) for p in ref_paths[:8]]
+    if concept_svg:  # the designer approved this concept: follow it closely
+        parts.append({'text': 'The designer APPROVED this page concept (SVG). Base all 3 designs closely on it: its colours, '
+                              'fonts feel, heading shapes, boxes and decorations; vary only details:\n' + concept_svg[:30000]})
     parts.append({'text': 'Installed fonts (family: styles): ' + json.dumps(fonts) + '\n\nManuscript:\n' + manuscript_brief(content)})
     t0 = time.time()
     from . import openrouter

@@ -138,6 +138,57 @@ def state():
     return _public(_load())
 
 
+# ---------- drawing (any text AI: the concept is an SVG page spread, so the words are real and the shapes are vectors) ----------
+
+SVG_SCHEMA = _obj({'svg': _S})
+DRAW_SYSTEM = """You are a top children's book designer who draws page layouts as SVG code. Draw ONE concept as a flat,
+front-on two-page spread: viewBox="0 0 1400 990", left page (x 0-700) is the chapter opener, right page (x 700-1400) is a
+content page. Thin gutter line at x=700.
+
+Make it look designed by a talented human, not a template:
+- Follow the brief's big idea, colours, lettering and motifs; take style from the reference pins (images given).
+- Build rich vector artwork: colour-block panels, curves and waves, cloud or badge shapes behind headings, ribbons, stickers,
+  stars, simple flowers or leaves, dotted lines, layered shapes, shadows made of offset shapes. Use <path> curves freely.
+- Real words from the chapter (given) as large, readable headings; body text as real short lines (font-size 15-18).
+  Picture spots as rounded frames with a soft fill and a tiny label (e.g. "kid"), arranged as a designed grid or row.
+- Fonts: font-family lists of common fonts only, e.g. "Arial Rounded MT Bold, Arial Black, Segoe UI Black, sans-serif",
+  "Georgia, serif", "Trebuchet MS, sans-serif", "Comic Sans MS, cursive". Use text-anchor and keep text inside its page.
+- No <script>, no <foreignObject>, no external images or links, no CSS @import. Use <defs> for gradients/patterns if useful.
+- Size: aim for 120-300 elements. Nothing outside the viewBox.
+
+Answer with JSON only: {"svg": "<svg xmlns=\\"http://www.w3.org/2000/svg\\" viewBox=\\"0 0 1400 990\\">...</svg>"}"""
+
+
+def clean_svg(svg):
+    """keep only a safe, self-contained SVG"""
+    svg = (svg or '').strip()
+    a, b = svg.find('<svg'), svg.rfind('</svg>')
+    if a < 0 or b < a:
+        raise ValueError('The AI did not draw a page. Try again.')
+    svg = svg[a:b + 6]
+    svg = re.sub(r'<script\b.*?</script>|<foreignObject\b.*?</foreignObject>', '', svg, flags=re.I | re.S)
+    svg = re.sub(r'\son\w+\s*=\s*("[^"]*"|\'[^\']*\')', '', svg, flags=re.I)
+    svg = re.sub(r'(?:xlink:)?href\s*=\s*("(?!#)[^"]*"|\'(?!#)[^\']*\')', '', svg, flags=re.I)
+    svg = re.sub(r'@import[^;]*;', '', svg, flags=re.I)
+    if 'xmlns=' not in svg[:300]:
+        svg = svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"', 1)
+    return svg
+
+
+def _brief_text(c):
+    return ('Concept: %s\nBig idea: %s\nFrom the pins: %s\nColours: %s\nLettering and type: %s\nLayout: %s\n'
+            'Shapes, decorations: %s\nDo NOT use: %s' % (c['name'], c['big_idea'], c['from_pins'], ', '.join(c['palette']),
+                                                          c['type_feel'], c['layout'], c['motifs'], c['avoid']))
+
+
+def _draw(parts, out_path):
+    answer, _ = ai.ask_json(DRAW_SYSTEM, parts, SVG_SCHEMA, effort='medium')
+    svg = clean_svg(answer.get('svg'))
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    with open(out_path, 'w', encoding='utf-8') as f:
+        f.write(svg)
+
+
 # ---------- painting ----------
 
 def _paint(key, model, parts, prompt, out_path):
@@ -178,10 +229,10 @@ def _concept_prompt(c, words):
                c['motifs'], c['avoid'], words))
 
 
-def start(ref_paths):
-    """write the 3 briefs, then paint them in the background; the copilot polls state()"""
+def start(ref_paths, mode='draw'):
+    """write the 3 briefs, then draw (any AI key) or paint (Google image model) them in the background"""
     key = settings.get('gemini_api_key')
-    if not key:
+    if mode == 'paint' and not key:
         return {'error': 'Painting concepts needs a Google AI key with billing on (Settings).'}
     if not os.path.exists(os.path.join(paths.WORK, 'content.json')):
         return {'error': 'Choose a manuscript first.'}
@@ -189,11 +240,13 @@ def start(ref_paths):
         return {'error': 'Select a few reference pins first.'}
     if job['running']:
         return {'error': 'Concepts are already being made.'}
-    try:
-        from . import images
-        model = images._image_model(key)
-    except gemini.GeminiError as e:
-        return {'error': str(e)}
+    model = None
+    if mode == 'paint':
+        try:
+            from . import images
+            model = images._image_model(key)
+        except gemini.GeminiError as e:
+            return {'error': str(e)}
     pins = [_norm_image(p) for p in ref_paths[:6]]
     words = page_words()
     labelled = []
@@ -208,7 +261,7 @@ def start(ref_paths):
         return {'error': 'The AI wrote no concepts. Try again, or with other pins.'}
     import shutil
     shutil.rmtree(DIR, ignore_errors=True)
-    data = {'concepts': [], 'pins': ref_paths[:6], 'note': note, 'chosen': '', 'approved': ''}
+    data = {'concepts': [], 'pins': ref_paths[:6], 'note': note, 'chosen': '', 'approved': '', 'mode': mode}
     for n, b in enumerate(briefs, 1):
         pal = [p for p in (b.get('palette') or []) if re.match(r'^#[0-9a-fA-F]{6}$', str(p))][:6]
         data['concepts'].append({'id': 'concept-%d' % n, 'name': (b.get('name') or 'Concept %d' % n)[:40],
@@ -219,20 +272,23 @@ def start(ref_paths):
     _save(data)
 
     def paint_one(c):
-        out = os.path.join(DIR, c['id'], 'v1.png')
+        out = os.path.join(DIR, c['id'], 'v1.' + ('png' if mode == 'paint' else 'svg'))
         try:
-            _paint(key, model, pins, _concept_prompt(c, words), out)
+            if mode == 'paint':
+                _paint(key, model, pins, _concept_prompt(c, words), out)
+            else:
+                _draw(labelled[:6] + [{'text': _brief_text(c) + '\n\nThe chapter (use these real words):\n' + words}], out)
             c['versions'].append({'file': out, 'prompt': 'first concept', 'at': time.time()})
             c['current'] = 0
-        except gemini.GeminiError as e:
+        except (gemini.GeminiError, ai.NoAnswer, ValueError) as e:
             c['error'] = str(e)
         with _lock:
             job['done'] += 1
-            job['step'] = 'Painted %d of %d concepts' % (job['done'], job['total'])
+            job['step'] = '%s %d of %d concepts' % ('Painted' if mode == 'paint' else 'Drew', job['done'], job['total'])
             _save(data)
 
     def work():
-        job.update(running=True, done=0, total=len(data['concepts']), error='', started=time.time(), step='Painting 3 concepts')
+        job.update(running=True, done=0, total=len(data['concepts']), error='', started=time.time(), step=('Painting' if mode == 'paint' else 'Drawing') + ' 3 concepts')
         threads = [threading.Thread(target=paint_one, args=(c,), daemon=True) for c in data['concepts']]
         for t in threads:
             t.start()
@@ -263,6 +319,23 @@ def edit(cid, instruction):
     c = next((x for x in data['concepts'] if x['id'] == cid), None)
     if not c or c['current'] < 0:
         return {'error': 'That concept has no picture yet.'}
+    cur = c['versions'][c['current']]['file']
+    if cur.endswith('.svg'):
+        with open(cur, encoding='utf-8') as f:
+            code = f.read()
+        parts = []
+        if re.search(r'pin', instruction, re.I):
+            for i, p in enumerate([q for q in data.get('pins', []) if os.path.exists(q)][:3], 1):
+                parts += [{'text': 'Reference pin %d:' % i}, _norm_image(p)]
+        parts.append({'text': 'The concept brief:\n%s\n\nThe current design (SVG):\n%s\n\nChange: %s\n'
+                              'Change only what is asked; keep everything else. Answer with the whole new SVG.'
+                              % (_brief_text(c), code, instruction)})
+        out = os.path.join(DIR, cid, 'v%d.svg' % (len(c['versions']) + 1))
+        try:
+            _draw(parts, out)
+        except (ai.NoAnswer, ValueError) as e:
+            return {'error': str(e)}
+        return _add_version(data, c, out, instruction)
     if not key:
         return {'error': 'Editing concepts needs a Google AI key with billing on (Settings).'}
     try:
@@ -287,10 +360,14 @@ def edit(cid, instruction):
         _paint(key, model, parts, prompt, out)
     except gemini.GeminiError as e:
         return {'error': str(e)}
+    return _add_version(data, c, out, instruction)
+
+
+def _add_version(data, c, out, instruction):
     c['versions'] = c['versions'][:c['current'] + 1]  # editing after an undo drops the undone versions
     c['versions'].append({'file': out, 'prompt': instruction, 'at': time.time()})
     c['current'] = len(c['versions']) - 1
-    data['chosen'] = cid
+    data['chosen'] = c['id']
     _save(data)
     return _public(data)
 

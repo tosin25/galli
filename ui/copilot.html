@@ -304,9 +304,9 @@ async function makeConcepts() {
   const r = await api('concepts', { refs: [...picked] }).catch(e => ({ error: String(e) }));
   done(w);
   if (r.error) { say('bot err', r.error, { text: true }); if (/key|billing/i.test(r.error)) $('#settings').classList.add('on'); return; }
-  say('bot', `<div>Three directions: ${r.names.map(n => '<b>' + esc(n) + '</b>').join(', ')}. Painting them now…</div>` +
+  say('bot', `<div>Three directions: ${r.names.map(n => '<b>' + esc(n) + '</b>').join(', ')}. Drawing them now…</div>` +
     (r.note ? `<div class="muted small" style="margin-top:4px">${esc(r.note)}</div>` : ''));
-  const w2 = working('Painting 3 concepts… about a minute.');
+  const w2 = working('Drawing 3 concepts… about a minute or two.');
   const t = setInterval(async () => {
     const s = await api('concepts');
     if (s.job.running) { w2.innerHTML = `<span class="spin"></span>${esc(s.job.step || 'Painting')}…`; return; }
@@ -384,7 +384,7 @@ function showEditor(s, id, note) {
   };
 }
 async function conceptEdit(id, text) {
-  const w = working('Repainting the concept… about 20–40 seconds.');
+  const w = working('Redrawing the concept… up to a minute.');
   const r = await api('concepts/edit', { id, text }).catch(e => ({ error: String(e) }));
   done(w);
   if (r.error) { say('bot err', r.error, { text: true }); return; }

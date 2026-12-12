@@ -100,7 +100,7 @@ def post(path, q, body, filename):
             return (400 if r.get('error') else 200), r
         if path == 'concepts':
             refs = [os.path.join(BOARD, os.path.basename(n)) for n in data.get('refs', []) if os.path.isfile(os.path.join(BOARD, os.path.basename(n)))]
-            r = concepts.start(refs)
+            r = concepts.start(refs, data.get('mode') or 'draw')
             return (400 if r.get('error') else 200), r
         if path.startswith('concepts/'):
             act, cid = path[9:], data.get('id', '')
@@ -113,9 +113,13 @@ def post(path, q, body, filename):
             refs = [os.path.join(BOARD, os.path.basename(n)) for n in data.get('refs', []) if os.path.isfile(os.path.join(BOARD, os.path.basename(n)))]
             if data.get('concept'):  # designs built from the approved concept: it goes first, the pins after it
                 st = concepts.approve(data['concept'])
-                if st.get('approved_file'):
-                    refs = [st['approved_file']] + refs
-            r = brainstorm.run(refs)
+                f = st.get('approved_file') or ''
+                if f.endswith('.png'):
+                    refs = [f] + refs
+                elif f.endswith('.svg'):
+                    with open(f, encoding='utf-8') as fh:
+                        concept_svg = fh.read()
+            r = brainstorm.run(refs, locals().get('concept_svg'))
             return (400 if r.get('error') and not r.get('designs') else 200), r
         if path == 'images/plan':
             r = images.plan()
