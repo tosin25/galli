@@ -202,9 +202,7 @@ function renderSuggest() {
   const c = STATE.content, ideas = [];
   if (!c) ideas.push(['Add a manuscript', () => $('#fDocx').click()]);
   if (c && picked.size) ideas.push(['3 concepts from my pins', makeConcepts]);
-  if (c && picked.size) ideas.push(['Brainstorm 3 designs from my pins', brainstorm]);
   if (c && !picked.size) ideas.push(['Add reference pins', () => $('#fPins').click()]);
-  if (c) ideas.push(['Drafts in built-in looks', () => makeDrafts(['bright', 'classic', 'modern'])]);
   if (ST.docs) ideas.push(['Check this document', check]);
   if (c) ideas.push(['Pictures for this chapter', pictures]);
   if (c && ST.docs && ST.suggestion) ideas.push(['Continue in my styles', continueFlow]);
@@ -221,7 +219,7 @@ async function setManuscript(promise) {
   say('bot', `<div class="card"><h4>${c.meta.chapter_no ? 'Chapter ' + esc(c.meta.chapter_no) + ' · ' : ''}${esc(c.meta.chapter_title)}</h4>
     <div class="muted small">${esc(c.meta.source || '')}</div>
     <div class="chipline" style="margin-top:6px">${Object.entries(c.counts).map(([k, v]) => `<span class="chip">${v} ${esc(k)}</span>`).join('')}</div></div>
-    <div style="margin-top:6px">Got it. ${picked.size ? 'I can paint 3 concepts from your pins now.' : 'Add a few reference pins and I’ll brainstorm 3 designs, or try the built-in looks.'}</div>`);
+    <div style="margin-top:6px">Got it. ${picked.size ? 'I can draw 3 concepts from your pins now.' : 'Add a few reference pins and I’ll draw 3 concepts from them.'}</div>`);
   renderSuggest();
 }
 async function addPins(files) {
@@ -497,7 +495,7 @@ async function send(text) {
   if (/^(pictures|images|illustrations)\b/.test(low) && STATE.content) return pictures();
   if (/^(concepts?|3 concepts|paint)/.test(low) && STATE.content && picked.size) return makeConcepts();
   if (CONCEPT && !/^(check|pictures|brainstorm)/.test(low)) { say('user', text, { text: true }); return conceptEdit(CONCEPT, text); }
-  if (/^(brainstorm|ideas|3 ideas|design ideas)/.test(low) && STATE.content && picked.size) return brainstorm();
+  if (/^(brainstorm|ideas|3 ideas|design ideas|designs|drafts)/.test(low) && STATE.content && picked.size) return makeConcepts();
   say('user', text, { text: true });
   const w = working('Thinking…'), t0 = Date.now();
   const tick = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); w.innerHTML = `<span class="spin"></span>Thinking… ${s}s${s > 25 ? ' (InDesign may be busy: close any open dialog)' : ''}`; }, 1000);

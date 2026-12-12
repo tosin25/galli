@@ -18,7 +18,8 @@ job = {'running': False, 'step': '', 'done': 0, 'total': 0, 'error': '', 'starte
 _lock = threading.Lock()
 
 EXPORT_JS = r"""
-var d = app.activeDocument, out = Folder(app.scriptArgs.getValue('g_out'));
+var d = app.documents.itemByName(app.scriptArgs.getValue('g_doc')), out = Folder(app.scriptArgs.getValue('g_out'));
+if (!d.isValid) return __j({error: 'the draft document is not open'});
 with (app.jpegExportPreferences) {
   jpegExportRange = ExportRangeOrAllPages.EXPORT_RANGE; pageString = '1-' + Math.min(3, d.pages.length);
   exportResolution = 80; jpegQuality = JPEGOptionsQuality.HIGH; exportingSpread = false; antiAlias = true;
@@ -69,7 +70,7 @@ def _build_one(style_id, order, content):
                          'galley_art': os.path.join(paths.RES, 'art'), 'galley_out': d})
     if r.strip() != 'OK':
         raise RuntimeError(r)
-    res = bridge.js(EXPORT_JS, args={'g_out': d})
+    res = bridge.js(EXPORT_JS, args={'g_out': d, 'g_doc': style_id + '_chapter.indd'})
     if not isinstance(res, dict) or res.get('error'):
         raise RuntimeError('export: %s' % res)
     jpgs = sorted((f for f in os.listdir(d) if f.lower().endswith('.jpg')),

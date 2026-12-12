@@ -43,8 +43,11 @@ illustrator will paint each brief as a page spread, so be visual and concrete.
 Rules:
 - Each concept has ONE strong big idea that shapes the whole page (a structure, a motif, a way of showing the content),
   not just a colour scheme. The three must differ in structure and big idea, not only in colour.
-- Root each concept in the pins: name what it takes from which pin (pin 1, pin 2...): shapes, textures, lettering,
-  colour blocking, illustration style, framing. Take style and mood only; never copy a pin's artwork, characters or text.
+- Each concept is LED BY ONE PIN (as told below): it must look like a page from the same book series as that pin -
+  the same palette (use that pin's colours, given with it), the same type style (weight, case, condensed or rounded,
+  serif or sans), the same shapes, textures, borders and layout habits. Someone who sees the pin and the concept side
+  by side should say "same designer". Never copy the pin's actual artwork, characters or text.
+- from_pins: list exactly which features you took from the lead pin (and any small touches from the others).
 - Let the content inspire the design too (for example a phonics chapter: letters and sounds as playful shapes, word
   lists as picture cards; maths: numbers and shapes).
 - Fit the readers (age, subject) and keep text easy to read.
@@ -55,7 +58,7 @@ Rules:
 
 Answer with JSON only:
 {"concepts": [{"name": "2-4 words", "big_idea": "one or two sentences", "from_pins": "what comes from which pin",
-  "palette": ["#RRGGBB", ...4-6], "type_feel": "the lettering and type", "layout": "how the opener and the content page are
+  "palette": ["#RRGGBB", ...4-6 from the lead pin's colours], "type_feel": "the lettering and type", "layout": "how the opener and the content page are
   built", "motifs": "shapes, decorations, illustrations", "avoid": "generic things not to use", "edit_ideas": ["...", x5]}]}"""
 
 ELEMENTS = r'title|heading|header|head|card|word|picture|image|photo|illustration|background|colou?r|font|type|letter|' \
@@ -85,6 +88,29 @@ def _norm_image(path, max_side=1536):
         with open(path, 'rb') as f:
             data = f.read()
     return {'inline_data': {'mime_type': 'image/jpeg', 'data': base64.b64encode(data).decode('ascii')}}
+
+
+def pin_colours(path, n=6):
+    """the pin's main colours, read from its pixels (so the palette really is the pin's)"""
+    try:
+        from PIL import Image
+        im = Image.open(path)
+        im.seek(0)
+        im = im.convert('RGB')
+        im.thumbnail((200, 200))
+        q = im.quantize(colors=12, method=Image.Quantize.MEDIANCUT)
+        pal = q.getpalette()
+        counts = sorted(q.getcolors(), reverse=True)
+        out = []
+        for cnt, idx in counts:
+            r, g, b = pal[idx * 3: idx * 3 + 3]
+            if all(abs(r - a) + abs(g - b_) + abs(b - c) > 60 for a, b_, c in out):  # skip near-duplicates
+                out.append((r, g, b))
+            if len(out) == n:
+                break
+        return ['#%02x%02x%02x' % c for c in out]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _png_part(path):
@@ -163,7 +189,8 @@ THE CONTENT PAGE (right page):
 - Leave breathing space; use asymmetry and overlap (a sticker over a corner, a ribbon across a card).
 
 EVERYWHERE:
-- Follow the brief's big idea, colours, lettering and motifs; take style from the reference pins.
+- Follow the brief, and make the page look like it belongs to the same book as the LEAD PIN (image given): use its
+  palette, its type style, its shapes and textures. The lead pin wins over your own habits.
 - Background: a soft page colour plus 1-2 large decorative shapes (waves, blobs, a colour block, a path).
 - TEXT MUST FIT: a line's width is about (characters x 0.55 x font-size). Keep every line inside its box and page;
   split long text into several <text> lines (body 16-19 px, line spacing 1.4). Never let text cross a shape edge.
@@ -172,25 +199,56 @@ EVERYWHERE:
 - No <script>, <foreignObject>, external images, links, CSS @import, <pattern>, <mask> or <filter>: draw every
   texture (grids, dots, stripes) as real shapes (keep textures under 60 elements), and shadows as solid offset shapes
   with an opacity attribute. Simple <linearGradient>s are fine.
-- 250-600 elements. Nothing outside the viewBox.
+- 250-450 elements, NO comments. Nothing outside the viewBox.
 
 Answer with the SVG code only: start with <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 990"> and end with
 </svg>. No explanations, no markdown."""
 
 
+def _repair(svg):
+    """a drawing that was cut off: drop the unfinished element, close the open groups"""
+    svg = svg[:svg.rfind('>') + 1]
+    stack = []
+    for m in re.finditer(r'<(/?)([a-zA-Z][\w:-]*)[^<>]*?(/?)>', svg):
+        close, name, selfc = m.groups()
+        if selfc or name.startswith('!'):
+            continue
+        if close:
+            if stack and stack[-1] == name:
+                stack.pop()
+        else:
+            stack.append(name)
+    if stack and stack[-1] == 'text':  # an unfinished line of text: end it
+        pass
+    return svg + ''.join('</%s>' % n for n in reversed(stack))
+
+
 def clean_svg(svg):
-    """keep only a safe, self-contained SVG"""
+    """keep only a safe, self-contained, well-formed SVG"""
+    import xml.etree.ElementTree as ET
     svg = (svg or '').strip()
-    a, b = svg.find('<svg'), svg.rfind('</svg>')
-    if a < 0 or b < a:
+    a = svg.find('<svg')
+    if a < 0:
         raise ValueError('The AI did not draw a page. Try again.')
-    svg = svg[a:b + 6]
+    b = svg.rfind('</svg>')
+    svg = svg[a:b + 6] if b > a else _repair(svg[a:])
+    svg = re.sub(r'<!--.*?-->', '', svg, flags=re.S)  # comments like <!-- ---- --> are not valid XML
+    svg = re.sub(r'<!--.*$', '', svg, flags=re.S)
+    svg = re.sub(r'&(?!(?:[a-zA-Z]+|#\d+|#x[0-9a-fA-F]+);)', '&amp;', svg)
     svg = re.sub(r'<script\b.*?</script>|<foreignObject\b.*?</foreignObject>', '', svg, flags=re.I | re.S)
     svg = re.sub(r'\son\w+\s*=\s*("[^"]*"|\'[^\']*\')', '', svg, flags=re.I)
     svg = re.sub(r'(?:xlink:)?href\s*=\s*("(?!#)[^"]*"|\'(?!#)[^\']*\')', '', svg, flags=re.I)
     svg = re.sub(r'@import[^;]*;', '', svg, flags=re.I)
     if 'xmlns=' not in svg[:300]:
         svg = svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"', 1)
+    try:
+        ET.fromstring(svg)
+    except ET.ParseError:
+        try:
+            svg = _repair(svg[:svg.rfind('</svg>')] if '</svg>' in svg else svg)
+            ET.fromstring(svg)
+        except ET.ParseError as e:
+            raise ValueError('The AI drew a broken page (%s). Try again.' % e) from e
     return svg
 
 
@@ -291,11 +349,13 @@ def start(ref_paths, mode='draw'):
             return {'error': str(e)}
     pins = [_norm_image(p) for p in ref_paths[:6]]
     words = page_words()
-    labelled = []
-    for i, p in enumerate(pins, 1):
-        labelled += [{'text': 'Pin %d:' % i}, p]
+    labelled, cols = [], []
+    for i, (p, path) in enumerate(zip(pins, ref_paths[:6]), 1):
+        cols.append(pin_colours(path))
+        labelled += [{'text': 'Pin %d (its colours: %s):' % (i, ', '.join(cols[-1]) or 'see image')}, p]
+    leads = ' '.join('Concept %d must be led by pin %d.' % (k + 1, k % len(pins) + 1) for k in range(3))
     try:
-        answer, note = ai.ask_json(BRIEF_SYSTEM, labelled + [{'text': 'The chapter:\n' + words}], BRIEF_SCHEMA)
+        answer, note = ai.ask_json(BRIEF_SYSTEM, labelled + [{'text': leads + '\n\nThe chapter:\n' + words}], BRIEF_SCHEMA)
     except ai.NoAnswer as e:
         return {'error': str(e)}
     briefs = (answer.get('concepts') or [])[:3]
@@ -320,7 +380,12 @@ def start(ref_paths, mode='draw'):
             if mode == 'paint':
                 _paint(key, model, pins, _concept_prompt(c, words), out)
             else:
-                _draw(labelled[:6] + [{'text': _brief_text(c) + '\n\nThe chapter (use these real words):\n' + words}], out, data['fonts'])
+                k = int(c['id'].split('-')[1]) - 1
+                lead = k % len(pins)
+                parts = [{'text': 'LEAD PIN - this concept must clearly look like it belongs to the same book as this '
+                                  'reference: its colours, its type style, its shapes, its textures, its kind of layout:'}, pins[lead],
+                         {'text': 'Its exact colours (use these as the palette): ' + ', '.join(cols[lead] or c['palette'])}]
+                _draw(parts + [{'text': _brief_text(c) + '\n\nThe chapter (use these real words):\n' + words}], out, data['fonts'])
             c['versions'].append({'file': out, 'prompt': 'first concept', 'at': time.time()})
             c['current'] = 0
         except (gemini.GeminiError, ai.NoAnswer, ValueError) as e:

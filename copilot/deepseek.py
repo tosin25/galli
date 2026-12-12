@@ -105,9 +105,10 @@ def generate_text(key, system, parts, max_tokens=32000, effort='low'):
             raise
         body['max_tokens'] = 16000  # in case this model allows less
         r = complete(key, VISION, body, timeout=600)
-    if r['choices'][0].get('finish_reason') == 'length':
+    text = (r['choices'][0]['message'].get('content') or '').strip()
+    if r['choices'][0].get('finish_reason') == 'length' and len(text) < 4000:
         raise DeepSeekError('The DeepSeek answer was cut off. Try again.')
-    return (r['choices'][0]['message'].get('content') or '').strip()
+    return text  # a long drawing cut off near its end is repaired by the caller
 
 
 def generate_json(key, system, parts):
