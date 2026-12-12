@@ -413,14 +413,15 @@ $('#lb').onclick = () => $('#lb').classList.remove('on');
 
 // ---------- settings
 $('#gear').onclick = () => $('#settings').classList.add('on');
-$('#closeSettings').onclick = () => $('#settings').classList.remove('on');
+// Done also saves: a key typed or pasted in is never lost because the panel was closed with Done instead of Save
+$('#closeSettings').onclick = () => (['#apiKey', '#dsKey', '#orKey', '#gemKey'].some(k => $(k).value.trim()) || $('#dailyLimit').value !== $('#dailyLimit').dataset.saved) ? $('#saveSettings').onclick() : $('#settings').classList.remove('on');
 $('#saveSettings').onclick = async () => {
   const b = {}; if ($('#apiKey').value) b.api_key = $('#apiKey').value; if ($('#gemKey').value) b.gemini_key = $('#gemKey').value; if ($('#orKey').value) b.openrouter_key = $('#orKey').value; if ($('#dsKey').value) b.deepseek_key = $('#dsKey').value; if ($('#dailyLimit').value !== '') b.daily_limit = Number($('#dailyLimit').value);
   applySettings(await api('settings', b)); $('#apiKey').value = ''; $('#gemKey').value = ''; $('#orKey').value = ''; $('#dsKey').value = ''; $('#settings').classList.remove('on');
   say('bot', 'Saved.', { text: true });
 };
 $('#model').onchange = () => api('settings', { model: $('#model').value });
-function applySettings(s) { $('#keyHint').textContent = s.has_key ? `· saved ${s.key_hint}` : '· not set'; $('#gemHint').textContent = s.has_gemini ? `· saved ${s.gemini_hint}` : '· not set'; $('#orHint').textContent = s.has_openrouter ? `· saved ${s.openrouter_hint}` : '· not set'; $('#dsHint').textContent = s.has_deepseek ? `· saved ${s.deepseek_hint}` : '· not set'; $('#dailyLimit').value = s.daily_limit; $('#spentHint').textContent = `· today $${Number(s.spent_today || 0).toFixed(2)}`; }
+function applySettings(s) { $('#keyHint').textContent = s.has_key ? `· saved ${s.key_hint}` : '· not set'; $('#gemHint').textContent = s.has_gemini ? `· saved ${s.gemini_hint}` : '· not set'; $('#orHint').textContent = s.has_openrouter ? `· saved ${s.openrouter_hint}` : '· not set'; $('#dsHint').textContent = s.has_deepseek ? `· saved ${s.deepseek_hint}` : '· not set'; $('#dailyLimit').value = $('#dailyLimit').dataset.saved = s.daily_limit; $('#spentHint').textContent = `· today $${Number(s.spent_today || 0).toFixed(2)}`; }
 
 // ---------- desktop app: version and updates
 function showUpdate(u) {
