@@ -134,11 +134,13 @@
   <input type="password" id="apiKey" placeholder="sk-ant-… (used first when it works)">
   <label>Daily spending limit for the main key, in US dollars <span id="spentHint"></span></label>
   <input type="number" id="dailyLimit" min="0" step="0.5" placeholder="5">
+  <label>DeepSeek key: prepaid, low cost, for chat, fixes and design ideas <span id="dsHint"></span></label>
+  <input type="password" id="dsKey" placeholder="sk-… from platform.deepseek.com/api_keys">
   <label>OpenRouter key: prepaid, for chat, fixes and design ideas <span id="orHint"></span></label>
   <input type="password" id="orKey" placeholder="sk-or-… from openrouter.ai/keys">
   <label>Galley account key or Google AI key: for design ideas, chat and pictures <span id="gemHint"></span></label>
   <input type="password" id="gemKey" placeholder="gly_… from Galley, or a key from aistudio.google.com">
-  <p class="small muted" style="margin:6px 0 0">Galley uses the main key first, then OpenRouter, then Google, and tells you when it switched and why.</p>
+  <p class="small muted" style="margin:6px 0 0">Galley uses the main key first, then DeepSeek, then OpenRouter, then Google, and tells you when it switched and why.</p>
   <div class="row" style="margin-top:12px"><button id="saveSettings">Save</button><span class="small muted" id="appVersion"></span></div>
 </div></div>
 
@@ -413,12 +415,12 @@ $('#lb').onclick = () => $('#lb').classList.remove('on');
 $('#gear').onclick = () => $('#settings').classList.add('on');
 $('#closeSettings').onclick = () => $('#settings').classList.remove('on');
 $('#saveSettings').onclick = async () => {
-  const b = {}; if ($('#apiKey').value) b.api_key = $('#apiKey').value; if ($('#gemKey').value) b.gemini_key = $('#gemKey').value; if ($('#orKey').value) b.openrouter_key = $('#orKey').value; if ($('#dailyLimit').value !== '') b.daily_limit = Number($('#dailyLimit').value);
-  applySettings(await api('settings', b)); $('#apiKey').value = ''; $('#gemKey').value = ''; $('#orKey').value = ''; $('#settings').classList.remove('on');
+  const b = {}; if ($('#apiKey').value) b.api_key = $('#apiKey').value; if ($('#gemKey').value) b.gemini_key = $('#gemKey').value; if ($('#orKey').value) b.openrouter_key = $('#orKey').value; if ($('#dsKey').value) b.deepseek_key = $('#dsKey').value; if ($('#dailyLimit').value !== '') b.daily_limit = Number($('#dailyLimit').value);
+  applySettings(await api('settings', b)); $('#apiKey').value = ''; $('#gemKey').value = ''; $('#orKey').value = ''; $('#dsKey').value = ''; $('#settings').classList.remove('on');
   say('bot', 'Saved.', { text: true });
 };
 $('#model').onchange = () => api('settings', { model: $('#model').value });
-function applySettings(s) { $('#keyHint').textContent = s.has_key ? `· saved ${s.key_hint}` : '· not set'; $('#gemHint').textContent = s.has_gemini ? `· saved ${s.gemini_hint}` : '· not set'; $('#orHint').textContent = s.has_openrouter ? `· saved ${s.openrouter_hint}` : '· not set'; $('#dailyLimit').value = s.daily_limit; $('#spentHint').textContent = `· today $${Number(s.spent_today || 0).toFixed(2)}`; }
+function applySettings(s) { $('#keyHint').textContent = s.has_key ? `· saved ${s.key_hint}` : '· not set'; $('#gemHint').textContent = s.has_gemini ? `· saved ${s.gemini_hint}` : '· not set'; $('#orHint').textContent = s.has_openrouter ? `· saved ${s.openrouter_hint}` : '· not set'; $('#dsHint').textContent = s.has_deepseek ? `· saved ${s.deepseek_hint}` : '· not set'; $('#dailyLimit').value = s.daily_limit; $('#spentHint').textContent = `· today $${Number(s.spent_today || 0).toFixed(2)}`; }
 
 // ---------- desktop app: version and updates
 function showUpdate(u) {

@@ -170,7 +170,8 @@ def manuscript_brief(content_path):
 def run(ref_paths):
     """pins + current manuscript -> 3 specs saved as style/idea-1..3 -> drafts started. Returns the designs."""
     ckey, okey, key = claude.key(), settings.get('openrouter_api_key'), settings.get('gemini_api_key')
-    if not (ckey or okey or key):
+    dkey = settings.get('deepseek_api_key')
+    if not (ckey or dkey or okey or key):
         return {'error': 'Add an AI key in Settings first.'}
     content = os.path.join(paths.WORK, 'content.json')
     if not os.path.exists(content):
@@ -187,12 +188,15 @@ def run(ref_paths):
     answer, reasons = None, []
     tier = settings.get('model', 'galley')
     cmodel = 'claude-fable-5-2' if tier == 'galley-pro' else 'claude-opus-5-5'
-    for kind, k in (('claude', ckey), ('or', okey), ('g', key)):  # Claude first, then Claude through OpenRouter, then Google
+    from . import deepseek
+    for kind, k in (('claude', ckey), ('ds', dkey), ('or', okey), ('g', key)):  # Claude, DeepSeek, OpenRouter, Google
         if not k:
             continue
         try:
             if kind == 'claude':
                 answer = claude.generate_json(SYSTEM, parts, SCHEMA, model=cmodel, effort='high')
+            elif kind == 'ds':
+                answer = deepseek.generate_json(k, SYSTEM, parts)
             elif kind == 'or':
                 answer = openrouter.generate_json(k, SYSTEM, parts)
             else:
@@ -200,7 +204,7 @@ def run(ref_paths):
             break
         except Exception as e:  # noqa: BLE001 - every service's error becomes a reason; the next key is tried
             from .assistant import _explain
-            reasons.append(_explain({'claude': 'Claude', 'or': 'OpenRouter', 'g': 'Google AI'}[kind], e)[0])
+            reasons.append(_explain({'claude': 'Claude', 'ds': 'DeepSeek', 'or': 'OpenRouter', 'g': 'Google AI'}[kind], e)[0])
     if answer is None:
         return {'error': '; '.join(reasons)}
     designs = (answer.get('designs') or [])[:3]

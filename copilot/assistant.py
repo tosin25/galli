@@ -177,11 +177,11 @@ class AnthropicProvider:
 
 
 class OpenRouterProvider:
-    """Claude (and others) through OpenRouter's OpenAI-style API, with the same tools and the same visible steps."""
+    """OpenAI-style chat with Galley's tools and the same visible steps: OpenRouter (Claude and others) or DeepSeek."""
 
-    def __init__(self, key):
+    def __init__(self, key, backend=None):
         from . import openrouter
-        self.o, self.key = openrouter, key
+        self.o, self.key = backend or openrouter, key
 
     def chat(self, model, history, user_content, on_tool):
         tools = [{'type': 'function', 'function': {'name': t['name'], 'description': t['description'], 'parameters': t['input_schema']}} for t in TOOLS]
@@ -195,15 +195,21 @@ class OpenRouterProvider:
         messages.append({'role': 'user', 'content': content})
         models = self.o.TIER.get(model, self.o.VISION)
         steps, free = [], False
+        extra = {'reasoning_effort': self.o.EFFORT.get(model, 'high')} if hasattr(self.o, 'EFFORT') else {}
         for _ in range(12):
-            r = self.o.complete(self.key, models, {'messages': messages, 'tools': tools, 'max_tokens': 8000})
+            r = self.o.complete(self.key, models, dict({'messages': messages, 'tools': tools, 'max_tokens': 8000}, **extra))
             choice = r['choices'][0]
             msg = choice['message']
             # keep the model that answered for the rest of this message (OpenRouter reports it without ":free")
             models = [r['galley_model']] if r.get('galley_model') else models
             free = free or r.get('galley_free')
             calls = msg.get('tool_calls') or []
-            messages.append({'role': 'assistant', 'content': msg.get('content') or '', **({'tool_calls': calls} if calls else {})})
+            turn = {'role': 'assistant', 'content': msg.get('content') or ''}
+            if calls:
+                turn['tool_calls'] = calls
+            if msg.get('reasoning_content'):  # DeepSeek thinking mode: must be sent back on every later request
+                turn['reasoning_content'] = msg['reasoning_content']
+            messages.append(turn)
             if not calls:
                 text = (msg.get('content') or '').strip()
                 if choice.get('finish_reason') == 'length':
@@ -317,6 +323,10 @@ def chat(model_id, history, text, ref_paths, on_tool=lambda n, i: None):
     key = settings.get('anthropic_api_key') or os.environ.get('ANTHROPIC_API_KEY', '')
     if key:
         chain.append(('Claude', lambda: AnthropicProvider(key).chat(model['model'], history, content, on_tool)))
+    dkey = settings.get('deepseek_api_key')
+    if dkey:
+        from . import deepseek
+        chain.append(('DeepSeek', lambda: OpenRouterProvider(dkey, deepseek).chat(model['model'], history, content, on_tool)))
     okey = settings.get('openrouter_api_key')
     if okey:
         chain.append(('OpenRouter', lambda: OpenRouterProvider(okey).chat(model['model'], history, content, on_tool)))
@@ -341,8 +351,8 @@ def chat(model_id, history, text, ref_paths, on_tool=lambda n, i: None):
 
 def _explain(name, e):
     """(plain-words reason, whether the account itself is the problem so a backup key should be tried)"""
-    from . import gemini, openrouter
-    if isinstance(e, (gemini.GeminiError, openrouter.OpenRouterError)):
+    from . import deepseek, gemini, openrouter
+    if isinstance(e, (gemini.GeminiError, openrouter.OpenRouterError, deepseek.DeepSeekError)):
         return str(e), getattr(e, 'code', None) in (400, 401, 402, 403, 429, 503) or 'too long' in str(e)
     if isinstance(e, bridge.InDesignNotRunning):
         return str(e), False

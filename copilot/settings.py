@@ -40,6 +40,7 @@ def public():
             'pin_on_top': s.get('pin_on_top', True),
             'has_gemini': bool(s.get('gemini_api_key')), 'gemini_hint': ('…' + s['gemini_api_key'][-4:]) if s.get('gemini_api_key') else '',
             'has_openrouter': bool(s.get('openrouter_api_key')), 'openrouter_hint': ('…' + s['openrouter_api_key'][-4:]) if s.get('openrouter_api_key') else '',
+            'has_deepseek': bool(s.get('deepseek_api_key')), 'deepseek_hint': ('…' + s['deepseek_api_key'][-4:]) if s.get('deepseek_api_key') else '',
             **_spend()}
 
 
