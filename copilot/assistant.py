@@ -8,6 +8,7 @@ import base64
 import json
 import mimetypes
 import os
+import re
 
 from . import bridge, claude, mapping, paths, settings
 
@@ -305,6 +306,9 @@ class GeminiProvider:
         return {'text': 'I stopped after many steps. Tell me what to do next.', 'steps': steps}
 
 
+LOOK_RX = re.compile(r'pin|reference|refs?\b|look|style|design|colou?r|font|type|layout|mood|feel|inspir|like (this|that|the)|picture|image', re.I)
+
+
 def chat(model_id, history, text, ref_paths, on_tool=lambda n, i: None):
     """history: [{'role','content'(text)}]; returns {'text','steps'} or {'error'}."""
     model_id = LEGACY.get(model_id, model_id)
@@ -312,6 +316,8 @@ def chat(model_id, history, text, ref_paths, on_tool=lambda n, i: None):
     if not model['available']:
         return {'error': '%s is not available yet.' % model['label']}
     content = []
+    if history and not LOOK_RX.search(text or ''):
+        ref_paths = []  # pins are pictures: sending them with every message makes chat slow and costly
     for p in ref_paths[:8]:
         blk = _image_block(p)
         if blk:
@@ -335,6 +341,10 @@ def chat(model_id, history, text, ref_paths, on_tool=lambda n, i: None):
         chain.append(('Google AI', lambda: GeminiProvider(gkey).chat(model['id'], history, content, on_tool)))
     if not chain:
         return {'error': 'Galley needs an AI key to chat. Add one in Settings (gear icon).'}
+    import time
+    now = time.time()
+    if len(chain) > 1:  # a key whose account just failed (identity check, no credit) is skipped for a while, quietly
+        chain = [c for c in chain if SKIP.get(c[0], 0) < now] or chain[-1:]
     reasons = []
     for i, (name, run) in enumerate(chain):
         try:
@@ -346,7 +356,11 @@ def chat(model_id, history, text, ref_paths, on_tool=lambda n, i: None):
             msg, account = _explain(name, e)
             if not account or i == len(chain) - 1:  # a problem with this request, or no backup left: say why
                 return {'error': msg + ('' if not reasons else ' (also: %s)' % '; '.join(reasons))}
+            SKIP[name] = now + 600
             reasons.append(msg)
+
+
+SKIP = {}  # provider name -> time until which chat skips it
 
 
 def _explain(name, e):

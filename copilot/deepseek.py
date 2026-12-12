@@ -17,7 +17,7 @@ TIER = {
     'claude-sonnet-5-5': [FLASH],
     'claude-fable-5-2': [PRO, FLASH],
 }
-EFFORT = {'claude-opus-5-5': 'high', 'claude-sonnet-5-5': 'low', 'claude-fable-5-2': 'max'}
+EFFORT = {'claude-opus-5-5': 'low', 'claude-sonnet-5-5': 'low', 'claude-fable-5-2': 'high'}  # chat: quick answers; design ideas use their own 'high'
 VISION = [FLASH]
 FREE = []  # no free fallback: an empty balance is reported, and the next key in Galley's chain answers
 

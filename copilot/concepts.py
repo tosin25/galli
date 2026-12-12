@@ -146,6 +146,10 @@ def _paint(key, model, parts, prompt, out_path):
     try:
         r = gemini._call('POST', '/models/%s:generateContent' % model, key, body, timeout=300)
     except gemini.GeminiError as e:
+        if getattr(e, 'code', None) in (429, 403):
+            raise gemini.GeminiError('Google\'s image model needs billing on your Google AI key. Open aistudio.google.com, '
+                                     'go to Billing (or "Set up billing") for this key\'s project, then try again. '
+                                     'Each concept costs a few cents.') from e
         if getattr(e, 'code', None) != 400:
             raise
         body['generationConfig'].pop('imageConfig')  # an older image model may not take the aspect ratio
